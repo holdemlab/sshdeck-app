@@ -1,0 +1,491 @@
+// Actions that combine calls of the service with changes of the state.
+import { createStore } from './store.js';
+import { initialState, reducer } from './state.js';
+import { createTerminals } from './terminals.js';
+import { reconcile } from './reconcile.js';
+import { replayOf } from './stream.js';
+import { applyModifiers, createModifiers, keySequence, layoutSequence } from './keys.js';
+import { setLanguage, t } from './i18n.js';
+import { cssVars, loadFont, resolveTheme } from './theme.js';
+import { readClipboard, writeClipboard } from './clipboard.js';
+
+const PHONE_WIDTH = 720;
+const POLL_MS = 3000;
+const RESUME_GAP_MS = 500;
+
+export function createController(api, { win = window, doc = document } = {}) {
+  const store = createStore(reducer, initialState());
+  const dark = win.matchMedia('(prefers-color-scheme: dark)');
+  const coarse = win.matchMedia('(pointer: coarse)');
+  const layoutOf = () => (win.innerWidth < PHONE_WIDTH ? 'phone' : 'desktop');
+  // What only the views care about.
+  const ui = createStore((s, change) => ({ ...s, ...change }), {
+    layout: layoutOf(),
+    touch: coarse.matches,
+    flavour: resolveTheme('auto', dark.matches),
+    lang: String(navigator.language).toLowerCase().startsWith('uk') ? 'uk' : 'en',
+    connecting: {}, // configId → true while a connect call runs
+    menu: null,
+    confirm: null,
+    help: null, // the open help topic
+    tunnels: false,
+    forwardTick: 0,
+    mods: { ctrl: 'off', alt: 'off' },
+    bootError: '',
+  });
+  const modifiers = createModifiers();
+  const answered = new Set(); // prompt ids this page has dealt with
+  const closed = new Set(); // session ids this page has closed
+  let toastSeq = 0;
+  let previous = {};
+  let resumedAt = 0;
+  let pasting = false;
+  let terminalFont = ''; // the family the terminals use: loaded, or none
+  let fontTurn = 0; // the newest start or save that loads a font
+
+  const tab = (id) => store.getState().tabs.find((x) => x.id === id);
+  const activeTab = () => tab(store.getState().active);
+  const dispatch = (action) => store.dispatch(action);
+
+  // ---- messages ----
+
+  function toast(kind, text) {
+    const id = ++toastSeq;
+    dispatch({ type: 'toast', toast: { id, kind, text } });
+    if (kind === 'info') setTimeout(() => dispatch({ type: 'toast/close', id }), 5000);
+  }
+
+  function describe(err) {
+    const key = `errors.${err.code}`;
+    const label = t(key);
+    const message = err.message ?? String(err);
+    return label === key ? message : `${label}: ${message}`;
+  }
+
+  function fail(err) {
+    if (err?.code === 'E_CANCELED') return;
+    toast('error', describe(err));
+  }
+
+  // confirm asks in a dialog and resolves with the answer.
+  function confirm({ title, text, ok, danger = false }) {
+    return new Promise((resolve) => {
+      ui.getState().confirm?.resolve(false);
+      ui.dispatch({
+        confirm: {
+          title: title ?? t('confirm.title'),
+          text,
+          ok: ok ?? t('common.ok'),
+          danger,
+          resolve: (yes) => {
+            ui.dispatch({ confirm: null });
+            resolve(yes);
+          },
+        },
+      });
+    });
+  }
+
+  const confirmPublic = (message) =>
+    confirm({ title: t('public.title'), text: t('public.text', message), ok: t('public.ok'), danger: true });
+
+  // ---- terminals and streams ----
+
+  const terminals = createTerminals({
+    api,
+    onError: fail,
+    onInput(entry, data) {
+      if (tab(entry.id)?.state !== 'connected') return;
+      if (!pasting) {
+        const result = applyModifiers(data, modifiers.active());
+        if (result.consumed) useModifiers();
+        data = result.data;
+      }
+      entry.input.push(data);
+    },
+    // false keeps xterm from handling the event.
+    onKey(entry, e) {
+      if (e.type === 'keyup') return true;
+      const data = layoutSequence(e);
+      if (data !== null) {
+        e.preventDefault(); // so no keypress or text follows
+        if (e.type === 'keydown') entry.term.input(data);
+        return false;
+      }
+      if (e.type !== 'keydown' || !e.ctrlKey || !e.shiftKey || e.altKey) return true;
+      if (e.code === 'KeyC') {
+        const text = entry.term.getSelection();
+        if (text) writeClipboard(text).catch(fail);
+      } else if (e.code === 'KeyV') {
+        paste(entry.id);
+      } else {
+        return true;
+      }
+      e.preventDefault();
+      return false;
+    },
+  });
+
+  function useModifiers() {
+    modifiers.used();
+    ui.dispatch({ mods: modifiers.get() });
+  }
+
+  function applyInfo(info) {
+    if (info.prompt && answered.has(info.prompt.id)) info = { ...info, prompt: null };
+    // Only a new connection follows "closed": a reattach to a live session
+    // must leave the modes of a running vim or tmux alone.
+    if (tab(info.id)?.state === 'closed' && info.state !== 'closed') terminals.newConnection(info.id);
+    dispatch({ type: 'tab/info', info });
+  }
+
+  function perform(entry, action) {
+    const { id } = entry;
+    switch (action.type) {
+      case 'reset':
+        terminals.reset(entry);
+        break;
+      case 'write':
+        terminals.write(entry, action.data, action.end, () => {
+          for (const next of entry.stream.consumed(action.end)) perform(entry, next);
+        });
+        break;
+      case 'ack':
+        api.ack(id, action.att, action.offset).catch(() => {}); // a later one covers it
+        break;
+      case 'reattach':
+        attach(id);
+        break;
+      case 'state':
+        applyInfo(action.info);
+        break;
+      case 'info':
+        dispatch({ type: 'tab/line', id, text: action.text });
+        break;
+      case 'prompt':
+        if (!answered.has(action.prompt.id)) dispatch({ type: 'tab/prompt', id, prompt: action.prompt });
+        break;
+      case 'forward':
+        if (store.getState().active === id) ui.dispatch({ forwardTick: ui.getState().forwardTick + 1 });
+        break;
+    }
+  }
+
+  function onEvent(ev) {
+    const entry = terminals.get(ev.id);
+    if (!entry || ev.att < entry.stream.att) return;
+    entry.eventAtt = ev.att;
+    // An empty terminal replays the retained output of an older one.
+    const replay = replayOf(entry.stream.offset, ev);
+    if (replay) {
+      entry.replayEnd = replay.end;
+      entry.clearAt = replay.clearAt;
+    }
+    for (const action of entry.stream.handle(ev)) perform(entry, action);
+  }
+
+  async function attach(id) {
+    const entry = terminals.ensure(id);
+    if (entry.attaching) {
+      entry.again = true;
+      return;
+    }
+    entry.attaching = true;
+    try {
+      do {
+        entry.again = false;
+        const result = await api.attach(id, entry.stream.offset);
+        if (terminals.get(id) !== entry) return;
+        entry.stream.attached(result);
+        // Events of this attachment are newer than the result.
+        if (entry.eventAtt < result.att) applyInfo(result.info);
+      } while (entry.again);
+    } catch (err) {
+      if (err.code === 'E_NOT_FOUND') dispatch({ type: 'tab/gone', id });
+      else fail(err);
+    } finally {
+      entry.attaching = false;
+    }
+  }
+
+  // ---- sessions ----
+
+  function openSession(info, background = false) {
+    closed.delete(info.id);
+    terminals.ensure(info.id);
+    dispatch({ type: 'tab/open', info, background });
+    if (!background) {
+      dispatch({ type: 'tab/activate', id: info.id });
+      ui.dispatch({ tunnels: false });
+    }
+    return attach(info.id);
+  }
+
+  // focusTerminal hands the keyboard back to the shell. On a touch screen the
+  // focus opens the soft keyboard: that is left to a tap.
+  function focusTerminal() {
+    const target = activeTab();
+    if (ui.getState().touch || target?.state !== 'connected' || store.getState().dialog || ui.getState().confirm) return;
+    terminals.get(target.id)?.term.focus();
+  }
+
+  function activate(id) {
+    const again = store.getState().active === id;
+    if (!again) ui.dispatch({ tunnels: false });
+    dispatch({ type: 'tab/activate', id });
+    if (again) focusTerminal(); // a newly shown pane takes the focus itself
+  }
+
+  function toggleTunnels(e) {
+    const opening = !ui.getState().tunnels;
+    ui.dispatch({ tunnels: opening });
+    // A panel opened from the keyboard (a click without a count) keeps the
+    // focus reachable; on a phone the panel covers the terminal.
+    if (ui.getState().layout === 'desktop' && !(opening && e?.detail === 0)) focusTerminal();
+  }
+
+  async function connect(configId, tunnelOnly = false) {
+    if (ui.getState().connecting[configId]) return;
+    const busy = (value) => ui.dispatch({ connecting: { ...ui.getState().connecting, [configId]: value } });
+    busy(true);
+    try {
+      let info;
+      try {
+        info = await api.connect(configId, tunnelOnly, false);
+      } catch (err) {
+        if (err.code !== 'E_CONFIRM_PUBLIC') throw err;
+        if (!(await confirmPublic(err.message))) return;
+        info = await api.connect(configId, tunnelOnly, true);
+      }
+      dispatch({ type: 'drawer', open: false });
+      await openSession(info);
+    } catch (err) {
+      fail(err);
+    } finally {
+      busy(false);
+    }
+  }
+
+  // openEntry goes back to the newest tab of a tree entry, or connects.
+  function openEntry(configId) {
+    const tabs = store.getState().tabs.filter((x) => x.configId === configId && x.state !== 'gone');
+    if (tabs.length === 0) return connect(configId);
+    return activate(Math.max(...tabs.map((x) => x.id)));
+  }
+
+  async function openLocal() {
+    try {
+      const info = await api.openLocal();
+      dispatch({ type: 'drawer', open: false });
+      await openSession(info);
+    } catch (err) {
+      fail(err);
+    }
+  }
+
+  const disconnect = (id) => api.disconnect(id).then(applyInfo, fail);
+  // The result may be older than the events that follow it: attaching again
+  // brings the current state.
+  const reconnect = (id) => api.reconnect(id).then(() => attach(id), fail);
+
+  async function closeTab(id) {
+    const target = tab(id);
+    if (!target) return;
+    if (target.state === 'connecting' || target.state === 'connected') {
+      const yes = await confirm({
+        title: t('close.title'), text: t('close.text', target.name), ok: t('close.ok'), danger: true,
+      });
+      if (!yes) return;
+    }
+    closed.add(id);
+    if (target.state !== 'gone') {
+      try {
+        await api.closeSession(id);
+      } catch (err) {
+        if (err.code !== 'E_NOT_FOUND') return fail(err);
+      }
+    }
+    if (store.getState().active === id) ui.dispatch({ tunnels: false });
+    dispatch({ type: 'tab/close', id });
+    terminals.dispose(id);
+  }
+
+  async function reply(id, prompt, call) {
+    answered.add(prompt.id);
+    dispatch({ type: 'tab/prompt', id, prompt: null });
+    try {
+      await call();
+    } catch (err) {
+      if (err.code === 'E_NO_PROMPT') return; // the question was stale
+      answered.delete(prompt.id);
+      fail(err);
+    }
+  }
+
+  const answer = (id, prompt, text) => reply(id, prompt, () => api.answer(id, prompt.id, text));
+  const cancelPrompt = (id, prompt) => reply(id, prompt, () => api.cancelPrompt(id, prompt.id));
+
+  // ---- keys ----
+
+  async function paste(id) {
+    const entry = terminals.get(id);
+    if (!entry) return;
+    try {
+      const text = await readClipboard();
+      pasting = true; // a paste does not use up an armed modifier
+      try {
+        entry.term.paste(text);
+      } finally {
+        pasting = false;
+      }
+    } catch {
+      toast('error', t('keybar.pasteFailed'));
+    }
+  }
+
+  // pressKey handles one press of the key bar.
+  function pressKey(key) {
+    if (key === 'ctrl' || key === 'alt') {
+      modifiers.tap(key);
+      ui.dispatch({ mods: modifiers.get() });
+      return;
+    }
+    const target = activeTab();
+    const entry = target && terminals.get(target.id);
+    if (!entry || target.state !== 'connected') return;
+    if (key === 'paste') {
+      paste(target.id);
+      return;
+    }
+    const data = keySequence(key, { ...modifiers.active(), appCursor: entry.term.modes.applicationCursorKeysMode });
+    entry.input.push(data);
+    entry.term.scrollToBottom();
+    useModifiers();
+  }
+
+  // ---- resume and the safety net ----
+
+  function resume() {
+    if (doc.visibilityState !== 'visible' || Date.now() - resumedAt < RESUME_GAP_MS) return;
+    resumedAt = Date.now();
+    for (const x of store.getState().tabs) if (x.state !== 'gone') attach(x.id);
+  }
+
+  async function poll() {
+    if (doc.visibilityState !== 'visible' || store.getState().tabs.length === 0) return;
+    let infos;
+    try {
+      infos = await api.sessions();
+    } catch {
+      return; // the next poll tries again
+    }
+    const view = store.getState().tabs.map((x) => {
+      const entry = terminals.ensure(x.id);
+      return {
+        id: x.id, att: entry.stream.att, state: x.state, promptId: x.prompt?.id ?? 0,
+        offset: entry.stream.offset, attaching: entry.attaching,
+      };
+    });
+    const { actions, next } = reconcile(view, infos.filter((i) => !closed.has(i.id)), previous);
+    previous = next;
+    for (const action of actions) {
+      if (action.type === 'adopt') openSession(action.info, true);
+      else if (action.type === 'gone') dispatch({ type: 'tab/gone', id: action.id });
+      else attach(action.id);
+    }
+  }
+
+  // ---- settings and appearance ----
+
+  function appearance() {
+    const settings = store.getState().boot?.settings;
+    const lang = store.getState().boot?.language ?? ui.getState().lang;
+    const flavour = resolveTheme(settings?.theme ?? 'auto', dark.matches);
+    setLanguage(lang);
+    doc.documentElement.lang = lang;
+    doc.documentElement.style.colorScheme = flavour === 'latte' ? 'light' : 'dark';
+    for (const [name, value] of Object.entries(cssVars(flavour))) doc.documentElement.style.setProperty(name, value);
+    if (settings) terminals.configure({
+      fontSize: settings.fontSize, fontFamily: terminalFont, scrollback: settings.scrollback, flavour,
+    });
+    // the status bar of a phone needs dark icons on the light theme
+    if (store.getState().boot) api.setStatusBar(flavour === 'latte').catch(() => {});
+    ui.dispatch({ flavour, lang });
+  }
+
+  // useFont loads the font of the settings before anything is measured with
+  // it. It returns null when a newer call has taken over meanwhile, else the
+  // report of a failure, to show once the language is applied.
+  async function useFont(name) {
+    const turn = ++fontTurn;
+    const ok = await loadFont(name);
+    if (turn !== fontTurn) return null;
+    terminalFont = ok ? name : '';
+    return () => { if (!ok) toast('error', t('settings.fontFailed', name)); };
+  }
+
+  async function saveSettings(form) {
+    // The default keys may have changed since the page started.
+    const { settings } = await api.boot(navigator.language);
+    const saved = await api.saveSettings({ ...settings, ...form }, navigator.language);
+    // Saved: the page knows at once, only the terminals wait for the font.
+    dispatch({ type: 'settings', settings: saved.settings, language: saved.language });
+    const report = await useFont(saved.settings.fontFamily);
+    if (!report) return; // a newer save applies its own
+    appearance();
+    report();
+  }
+
+  async function boot() {
+    ui.dispatch({ bootError: '' });
+    try {
+      const snapshot = await api.boot(navigator.language);
+      // At the start no size may be sent before the font is known. Later (after
+      // an import) the snapshot would be stale after the wait: it goes first.
+      const first = !store.getState().boot;
+      const font = useFont(snapshot.settings.fontFamily);
+      let report = first ? await font : null;
+      dispatch({ type: 'boot', boot: snapshot });
+      appearance();
+      for (const warning of snapshot.warnings) toast('error', warning);
+      const attached = Promise.all(snapshot.sessions.map((s) => attach(s.id)));
+      if (!first) {
+        report = await font;
+        if (report) appearance();
+      }
+      report?.();
+      await attached;
+    } catch (err) {
+      ui.dispatch({ bootError: describe(err) });
+    }
+  }
+
+  function start() {
+    api.onSession(onEvent);
+    appearance();
+    dark.addEventListener('change', appearance);
+    coarse.addEventListener('change', () => ui.dispatch({ touch: coarse.matches }));
+    win.addEventListener('resize', () => ui.dispatch({ layout: layoutOf() }));
+    win.addEventListener('pageshow', resume);
+    doc.addEventListener('visibilitychange', resume);
+    setInterval(poll, POLL_MS);
+    // A page that went away with the backup dialog open left the file in Go.
+    api.closeBackup().catch(() => {});
+    boot();
+  }
+
+  return {
+    api, store, ui, terminals, start, toast, fail, describe, confirm, confirmPublic,
+    connect, openEntry, openLocal, activate, disconnect, reconnect, closeTab, answer, cancelPrompt,
+    pressKey, saveSettings, boot, toggleTunnels,
+    setTree: (tree) => dispatch({ type: 'tree', tree }),
+    openDialog: (dialog) => {
+      ui.dispatch({ menu: null, help: null });
+      dispatch({ type: 'dialog', dialog });
+    },
+    closeDialog: () => dispatch({ type: 'dialog', dialog: null }),
+    openHelp: (help) => ui.dispatch({ help }),
+    closeHelp: () => ui.dispatch({ help: null }),
+    copy: (text) => writeClipboard(text),
+  };
+}

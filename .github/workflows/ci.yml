@@ -1,0 +1,271 @@
+name: CI
+
+# Pull requests run the checks. A push to master (a merged pull request) runs
+# them again and then releases, if the commits call for it.
+on:
+  pull_request:
+    branches: [master]
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Pushes to master are serialized: two runs never release at once.
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # The version this run would release, so that the packages can carry it.
+  version:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      release: ${{ steps.next.outputs.release }}
+      version: ${{ steps.next.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # all commits and tags
+      - id: next
+        env:
+          RELEASING: ${{ github.repository == 'holdemlab/sshdeck-app' && github.event_name == 'push' && github.ref == 'refs/heads/master' }}
+        run: |
+          release=false version=0.0.0
+          if [ "$RELEASING" = true ]; then
+            out="$(DRY_RUN=1 sh scripts/auto-tag.sh)"
+            echo "$out"
+            tag="$(printf '%s\n' "$out" | sed -n 's/^New tag: v\([0-9]*\.[0-9]*\.[0-9]*\).*/\1/p')"
+            if [ -n "$tag" ]; then
+              release=true version="$tag"
+            fi
+          fi
+          echo "release=$release" >>"$GITHUB_OUTPUT"
+          echo "version=$version" >>"$GITHUB_OUTPUT"
+
+  static:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.26"
+          check-latest: true
+      - run: bash scripts/test.sh static
+
+  go:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.26"
+          check-latest: true
+      - run: bash scripts/test.sh go
+
+  web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: bash scripts/test.sh web
+      - uses: actions/upload-artifact@v7
+        with:
+          name: frontend-dist
+          path: frontend/dist
+          if-no-files-found: error
+
+  desktop:
+    needs: web
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.26"
+          check-latest: true
+      - uses: actions/download-artifact@v8
+        with:
+          name: frontend-dist
+          path: frontend/dist
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgtk-4-dev libwebkitgtk-6.0-dev pkg-config
+      - run: bash scripts/test.sh cross
+      - run: bash scripts/test.sh native
+
+  e2e:
+    needs: web
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.26"
+          check-latest: true
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - uses: actions/download-artifact@v8
+        with:
+          name: frontend-dist
+          path: frontend/dist
+      - run: npm ci --no-audit --no-fund
+        working-directory: frontend
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1" # the runner has Google Chrome
+      - run: bash scripts/test.sh e2e
+
+  vuln:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.26"
+          check-latest: true
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgtk-4-dev libwebkitgtk-6.0-dev pkg-config
+      - run: mkdir -p frontend/dist && touch frontend/dist/index.html # for the embed
+      - run: bash scripts/test.sh vuln
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.26"
+          check-latest: true
+      - run: go vet ./internal/selfupdate/
+      - run: go test -count=1 ./internal/selfupdate/
+
+  package-linux:
+    needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.26"
+          check-latest: true
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgtk-4-dev libwebkitgtk-6.0-dev pkg-config
+      - run: bash scripts/install-wails3.sh
+      - run: bash scripts/package.sh linux
+      - run: dpkg-deb --contents dist/sshdeck-app_linux_amd64.deb | grep 'usr/bin/sshdeck-app'
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist-linux
+          path: dist
+          if-no-files-found: error
+          retention-days: 7
+
+  package-windows:
+    needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.26"
+          check-latest: true
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends nsis
+      - run: bash scripts/install-wails3.sh
+      - run: bash scripts/package.sh windows
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist-windows
+          path: dist
+          if-no-files-found: error
+          retention-days: 7
+
+  package-macos:
+    needs: version
+    runs-on: macos-latest
+    timeout-minutes: 30
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.26"
+          check-latest: true
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: bash scripts/install-wails3.sh
+      - run: go test -count=1 ./internal/selfupdate/
+      - run: bash scripts/package.sh darwin
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist-macos
+          path: dist
+          if-no-files-found: error
+          retention-days: 7
+
+  # One required check for branch protection.
+  checks:
+    needs: [version, static, go, web, desktop, e2e, vuln, windows, package-linux, package-windows, package-macos]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: all checks passed
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          echo "$NEEDS"
+          echo "$NEEDS" | jq -e 'all(.[]; .result == "success")'
+
+  release:
+    needs: [checks, version]
+    if: github.repository == 'holdemlab/sshdeck-app' && github.event_name == 'push' && github.ref == 'refs/heads/master' && needs.version.outputs.release == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # all commits and tags
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: dist-*
+          merge-multiple: true
+          path: dist
+      - name: tag, GitHub release and assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: bash scripts/publish-release.sh "$VERSION" dist

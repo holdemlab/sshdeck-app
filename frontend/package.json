@@ -1,0 +1,22 @@
+{
+  "name": "sshdeck-app-frontend",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "build": "vite build --mode production",
+    "test": "node --test \"tests/*.test.js\"",
+    "uitest": "playwright test -c uitest/playwright.config.mjs"
+  },
+  "dependencies": {
+    "@wailsio/runtime": "3.2.0",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
+    "htm": "^3.1.1",
+    "preact": "^10.0.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1",
+    "vite": "^8.2.4"
+  }
+}

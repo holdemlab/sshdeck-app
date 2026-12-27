@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=sshdeck
+GenericName=SSH manager
+GenericName[uk]=Менеджер SSH
+Comment=SSH sessions, keys and tunnels in tabs
+Comment[uk]=SSH-сесії, ключі й тунелі у вкладках
+Exec=sshdeck-app
+Icon=io.github.holdemlab.sshdeck
+Terminal=false
+Categories=Network;RemoteAccess;
+StartupWMClass=io.github.holdemlab.sshdeck

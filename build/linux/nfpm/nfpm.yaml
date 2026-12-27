@@ -1,0 +1,50 @@
+# The .deb and .rpm packages. scripts/package.sh fills in the version and runs
+# it from the repository root. See https://nfpm.goreleaser.com
+name: "sshdeck-app"
+arch: amd64
+platform: "linux"
+version: "@VERSION@"
+release: "1"
+section: "net"
+priority: "optional"
+maintainer: "holdemlab"
+vendor: "holdemlab"
+description: "SSH sessions, keys and tunnels in tabs"
+homepage: "https://github.com/holdemlab/sshdeck-app"
+license: "MIT"
+
+contents:
+  - src: ./bin/sshdeck-app
+    dst: /usr/bin/sshdeck-app
+    file_info: {mode: 0755}
+  - src: ./build/linux/io.github.holdemlab.sshdeck.desktop
+    dst: /usr/share/applications/io.github.holdemlab.sshdeck.desktop
+    file_info: {mode: 0644}
+  - src: ./build/linux/icons/32.png
+    dst: /usr/share/icons/hicolor/32x32/apps/io.github.holdemlab.sshdeck.png
+    file_info: {mode: 0644}
+  - src: ./build/linux/icons/48.png
+    dst: /usr/share/icons/hicolor/48x48/apps/io.github.holdemlab.sshdeck.png
+    file_info: {mode: 0644}
+  - src: ./build/linux/icons/64.png
+    dst: /usr/share/icons/hicolor/64x64/apps/io.github.holdemlab.sshdeck.png
+    file_info: {mode: 0644}
+  - src: ./build/linux/icons/128.png
+    dst: /usr/share/icons/hicolor/128x128/apps/io.github.holdemlab.sshdeck.png
+    file_info: {mode: 0644}
+  - src: ./build/linux/icons/256.png
+    dst: /usr/share/icons/hicolor/256x256/apps/io.github.holdemlab.sshdeck.png
+    file_info: {mode: 0644}
+  - src: ./LICENSE
+    dst: /usr/share/doc/sshdeck-app/LICENSE
+    file_info: {mode: 0644}
+
+# GTK 4 and WebKitGTK 6.0 (Ubuntu 24.04+, Fedora 40+)
+depends:
+  - libgtk-4-1
+  - libwebkitgtk-6.0-4
+overrides:
+  rpm:
+    depends:
+      - gtk4
+      - webkitgtk6.0

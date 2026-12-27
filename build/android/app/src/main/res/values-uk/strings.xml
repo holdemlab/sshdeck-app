@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="picker_failed">Не вдалося прочитати вибраний файл</string>
+    <string name="backup_saved">Резервну копію збережено</string>
+    <string name="backup_failed">Не вдалося зберегти резервну копію</string>
+    <string name="page_lost">Сторінка дає збій. Сесії працюють далі: відкрийте sshdeck ще раз.</string>
+</resources>

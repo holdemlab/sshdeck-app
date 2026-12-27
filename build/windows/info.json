@@ -1,0 +1,17 @@
+{
+	"fixed": {
+		"file_version": "@VERSION@",
+		"product_version": "@VERSION@"
+	},
+	"info": {
+		"0409": {
+			"FileVersion": "@VERSION@",
+			"ProductVersion": "@VERSION@",
+			"CompanyName": "holdemlab",
+			"FileDescription": "SSH sessions, keys and tunnels in tabs",
+			"LegalCopyright": "© holdemlab",
+			"ProductName": "sshdeck",
+			"Comments": "SSH sessions, keys and tunnels in tabs"
+		}
+	}
+}

@@ -1,0 +1,63 @@
+// Package desktop is the part of the Linux desktop integration that needs no
+// GTK: the application id, the tray menu's texts, the tray check and the icon.
+package desktop
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"path/filepath"
+	"strings"
+
+	"github.com/godbus/dbus/v5"
+)
+
+// AppID is the application id: Options.Linux.ApplicationID, the base name of
+// the .desktop file and of the installed icons, and StartupWMClass.
+const AppID = "io.github.holdemlab.sshdeck"
+
+// InstanceID is the single-instance id of an app over the data directory dir.
+func InstanceID(dir string) string {
+	sum := sha256.Sum256([]byte(filepath.Clean(dir)))
+	// the letter: no element of a bus name may start with a digit
+	return AppID + ".d" + hex.EncodeToString(sum[:8])
+}
+
+// TrayLabels are the texts of the tray menu in lang.
+func TrayLabels(lang string) (show, hide, quit string) {
+	if lang == "uk" {
+		return "Показати", "Приховати", "Закрити"
+	}
+	return "Show", "Hide", "Quit"
+}
+
+const watcher = "org.kde.StatusNotifierWatcher"
+
+// TrayReachable reports whether the user can reach this process through its
+// tray icon: a tray host is registered and lists an item of conn.
+func TrayReachable(ctx context.Context, conn *dbus.Conn) bool {
+	if conn == nil {
+		return false
+	}
+	obj := conn.Object(watcher, "/StatusNotifierWatcher")
+	property := func(name string) any {
+		var v dbus.Variant
+		err := obj.CallWithContext(ctx, "org.freedesktop.DBus.Properties.Get", dbus.FlagNoAutoStart, watcher, name).Store(&v)
+		if err != nil {
+			return nil
+		}
+		return v.Value()
+	}
+	if host, _ := property("IsStatusNotifierHostRegistered").(bool); !host {
+		return false
+	}
+	items, _ := property("RegisteredStatusNotifierItems").([]string)
+	for _, item := range items {
+		for _, name := range conn.Names() {
+			if item == name || strings.HasPrefix(item, name+"/") {
+				return true
+			}
+		}
+	}
+	return false
+}

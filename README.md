@@ -1,0 +1,129 @@
+# sshdeck-app
+
+The graphical [sshdeck](https://github.com/holdemlab/sshdeck): a session tree, terminal tabs, keys and tunnels for Linux, Windows,
+macOS and Android 15+.
+Go, [Wails](https://wails.io) v3.2.0, xterm.js and Preact over [sshdeck-core](https://github.com/holdemlab/sshdeck-core).
+
+## Install
+
+Download from [GitHub Releases](https://github.com/holdemlab/sshdeck-app/releases/latest). Each desktop system has a
+portable copy, which runs from wherever you put it, and an installable one.
+
+| System | Portable | Installable | Updates itself |
+|---|---|---|---|
+| Linux, x86-64 | `sshdeck-app_linux_amd64.tar.gz` | `sshdeck-app_linux_amd64.deb`, `sshdeck-app_linux_amd64.rpm` | the portable copy |
+| Windows, x86-64 | `sshdeck-app_windows_amd64.zip` | `sshdeck-app_windows_amd64_setup.exe` (per user, no administrator rights) | both |
+| macOS, Intel and Apple silicon | `sshdeck-app_darwin_universal.zip` | `sshdeck-app_darwin_universal.dmg` | a copy in a folder you may write to |
+
+A copy updates itself only where it may write: a `.deb` or `.rpm` install, or `/Applications` for a standard macOS
+user, gets the link to the release page instead. After a self-update on Windows, the list of installed apps keeps
+showing the old version until the next setup run.
+
+Requirements:
+
+- Linux: glibc 2.39 or newer with GTK 4 and WebKitGTK 6.0 (Ubuntu 24.04+, Fedora 40+);
+- Windows 10 or newer with the WebView2 runtime (the installer fetches it when it is missing);
+- macOS 12 or newer.
+
+The other files of a release, `update_linux_amd64` and `update_windows_amd64.exe`, are what the app downloads when it
+updates itself.
+
+The builds are not signed. On Windows, SmartScreen warns about the installer and the program: choose "More info",
+then "Run anyway". On macOS, Gatekeeper refuses the first start: right-click the app and choose Open, or run
+`xattr -dr com.apple.quarantine sshdeck.app`. On macOS 15 and newer, allow it under System Settings, Privacy and
+Security.
+
+To check a download, take `SHA256SUMS` from the same release into the same folder:
+
+    sha256sum --check --ignore-missing SHA256SUMS      # Linux
+    shasum -a 256 --check --ignore-missing SHA256SUMS  # macOS
+    Get-FileHash sshdeck-app_windows_amd64_setup.exe   # Windows PowerShell: compare with the line in SHA256SUMS
+
+## Updates
+
+In Settings, About, "Check for updates". Nothing is checked in the background, and the only requests go to GitHub:
+the release from api.github.com, then its files. Installing asks first: it ends every session and tunnel and
+restarts the app. A copy installed from a package opens the release page instead.
+
+The app installs only a download that matches the release's `SHA256SUMS`. That checksum is not a signature: it
+protects against a damaged or swapped download, not against a compromised GitHub account.
+
+## Build and run
+
+Linux (needs GTK 4 and WebKitGTK 6.0 development packages, Go and Node.js):
+
+    bash scripts/build-linux.sh
+    bin/sshdeck-app
+
+Android (needs the SDK, an NDK and a JDK; `ANDROID_HOME`, `ANDROID_NDK_HOME` and `JAVA_HOME` override the defaults):
+
+    bash scripts/build-android.sh             # bin/sshdeck.apk
+    bash scripts/build-android.sh --install   # and install and start it with adb
+
+The default APK is a release build signed with the debug keystore: good for your own phone, not for publishing.
+A debug build (`--debug`) writes call payloads, passwords included, to logcat. **Never use it with real passwords.**
+
+For work on the page in a browser: `bash scripts/dev-server.sh`. It serves the whole API on localhost without
+authentication, with its data in `.tools/dev-data`.
+
+## Desktop integration
+
+On Windows and macOS, closing the window always hides it to the tray. On Linux, closing the window hides it: the icon stays in the system tray and sessions and tunnels keep working.
+A click on the icon shows the window; its right-click menu has Show, Hide and Quit, and Quit ends the app and
+every session. Where there is no system tray, closing the window quits. Starting sshdeck again while it runs shows
+the running window (one instance per data directory).
+
+    bash scripts/install-desktop.sh               # application menu entry and icons
+    bash scripts/install-desktop.sh --uninstall   # removes them
+
+The script writes `applications/io.github.holdemlab.sshdeck.desktop` and the icons under `icons/hicolor/`, in
+`$XDG_DATA_HOME` or `~/.local/share`. The entry points at `bin/sshdeck-app` of this repository (`--bin PATH` for
+another binary), so run it again only if the repository moves.
+
+## Tests
+
+    bash scripts/test.sh            # static, go, web, cross, native, e2e
+    bash scripts/test.sh vuln       # known vulnerabilities (needs the network)
+    bash scripts/test.sh android    # the APK and its permissions
+
+`VERBOSE=1` streams the logs. The browser tests use the installed Google Chrome; `UI=skip` leaves them out.
+
+## Where data lives
+
+`~/.config/sshdeck-app/` on Linux, `%APPDATA%\sshdeck-app\` on Windows, `~/Library/Application Support/sshdeck-app/`
+on macOS (or `$SSHDECK_APP_DIR` on all three), the app's private storage on Android:
+`sessions.yaml`, `settings.yaml`, `state.yaml`, `known_hosts` and `keys/`.
+Passwords and passphrases are never written to disk. sshdeck's own `~/.config/sshdeck` is only read, when you
+import its sessions into an empty tree.
+
+## Backup
+
+Settings, Backup exports the settings, the session tree and the known hosts into one `.sshdeck` file, encrypted
+with a passphrase of at least 12 characters (Argon2id, XChaCha20-Poly1305). The private keys of the app's key
+store go in only when you tick the box; remembered passwords never do. Key files outside the app are not read.
+Import either adds to what is there or replaces the settings and sessions; keys and known hosts are only ever
+added. A forgotten passphrase cannot be recovered.
+
+## Fonts
+
+The app carries four terminal fonts, chosen under Settings, General: JetBrains Mono 2.304
+(JetBrains/JetBrainsMono), Fira Code 6.2 (tonsky/FiraCode), IBM Plex Mono 2.5.0 (IBM/plex) and Source Code Pro
+2.042 (adobe-fonts/source-code-pro). All are under the SIL Open Font License 1.1 and unmodified. The licence
+texts are in `frontend/public/fonts/*-OFL.txt` and inside the app under `/fonts/`.
+
+## Not in this version
+
+Touch selection and copy on a phone, duplicating and drag-and-drop in the tree,
+auto-reconnect, split panes, SFTP, saving tunnels added at run time,
+a confirmation when the app is quit while sessions are connected, signed and notarized builds, background update
+checks, arm64 builds for Linux and Windows.
+
+## Contributing and security
+
+Bug reports, ideas and pull requests are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md) and the
+[code of conduct](CODE_OF_CONDUCT.md). Please report
+security problems privately, as described in [SECURITY.md](SECURITY.md).
+
+## License
+
+[MIT](LICENSE). The fonts have their own licence, see [Fonts](#fonts).

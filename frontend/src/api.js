@@ -1,0 +1,31 @@
+import { parseError } from './errors.js';
+
+export const SERVICE = 'github.com/holdemlab/sshdeck-app/internal/app.Service';
+export const EVENT = 'sshdeck:session';
+
+const METHODS = [
+  'Boot', 'SaveSettings', 'ForgetSecrets', 'SetStatusBar',
+  'Tree', 'SaveSession', 'DeleteSession', 'SaveFolder', 'DeleteFolder', 'SetCollapsed', 'ImportSessions',
+  'Connect', 'OpenLocal', 'Sessions', 'Attach', 'Detach', 'DetachAll', 'Ack', 'Write', 'Resize', 'Answer',
+  'CancelPrompt', 'Reconnect', 'Disconnect', 'CloseSession',
+  'Forwards', 'AddForward', 'ToggleForward', 'RemoveForward',
+  'Keys', 'GenerateKey', 'ImportKey', 'ImportKeyFile', 'DeleteKey', 'SetKeyDefault', 'InstallKey', 'UseKey',
+  'KnownHosts', 'ForgetHost',
+  'ExportBackup', 'OpenBackup', 'UnlockBackup', 'ImportBackup', 'CloseBackup',
+  'Fonts', 'OpenProject',
+  'CheckUpdate', 'InstallUpdate', 'OpenRelease',
+];
+
+export function createApi({ call, on }) {
+  const api = { onSession: (cb) => on(EVENT, (ev) => cb(ev.data)) };
+  for (const method of METHODS) {
+    api[method[0].toLowerCase() + method.slice(1)] = async (...args) => {
+      try {
+        return await call(`${SERVICE}.${method}`, ...args);
+      } catch (err) {
+        throw parseError(err);
+      }
+    };
+  }
+  return api;
+}

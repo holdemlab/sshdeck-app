@@ -1,0 +1,144 @@
+// One xterm per tab, with the stream that feeds it and the senders for input
+// and size. An xterm lives as long as its tab, not as long as a view.
+import { Terminal } from '@xterm/xterm';
+import { FitAddon } from '@xterm/addon-fit';
+import { createStream, cutAt } from './stream.js';
+import { isReport } from './keys.js';
+import { createLatest, createWriteQueue } from './queue.js';
+import { FONT, fontStack, xtermTheme } from './theme.js';
+
+// Modes a full-screen program of a lost connection may have left on: a partial
+// escape sequence, the alternate screen (?1047 keeps the cursor, ?1049 would
+// move it), soft reset, mouse and focus reports, bracketed paste, cursor and
+// keypad application modes.
+const NEW_CONNECTION = '\x18\x1b[?1047l\x1b[!p\x1b[?9l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1004l\x1b[?1006l\x1b[?1016l'
+  + '\x1b[?2004l\x1b[?1l\x1b>';
+
+export function createTerminals({ api, onInput, onKey, onError }) {
+  const entries = new Map();
+  let options = { fontSize: 14, fontFamily: FONT, scrollback: 5000, theme: xtermTheme('mocha') };
+
+  function ensure(id) {
+    let entry = entries.get(id);
+    if (entry) return entry;
+    const term = new Terminal({
+      ...options,
+      cursorBlink: true,
+      // Links printed by a server must not open anything.
+      linkHandler: { activate() {} },
+    });
+    const fit = new FitAddon();
+    term.loadAddon(fit);
+    const el = document.createElement('div');
+    el.className = 'term-host';
+    entry = {
+      id,
+      term,
+      fit,
+      el,
+      stream: createStream(id),
+      input: createWriteQueue((data) => api.write(id, data), { onError }),
+      size: createLatest(({ cols, rows }) => api.resize(id, cols, rows)),
+      attaching: false,
+      again: false,
+      eventAtt: 0, // newest attachment an event was handled of
+      replayEnd: 0, // output below this is a replay for a fresh page
+      rendered: 0,
+      clearAt: 0, // where a replay reaches the newest connection; 0 is none
+    };
+    term.onData((data) => {
+      // Old output in a replay must not make the terminal report to the session.
+      if (entry.rendered < entry.replayEnd && isReport(data)) return;
+      onInput(entry, data);
+    });
+    term.attachCustomKeyEventHandler((e) => onKey(entry, e));
+    touchScroll(entry);
+    new ResizeObserver(() => requestAnimationFrame(() => refit(entry))).observe(el);
+    entries.set(id, entry);
+    return entry;
+  }
+
+  function refit(entry) {
+    if (!entry.term.element || !entry.el.clientWidth || !entry.el.clientHeight) return;
+    entry.fit.fit();
+    entry.size.set({ cols: entry.term.cols, rows: entry.term.rows });
+  }
+
+  // xterm has no touch scrolling of its own.
+  function touchScroll(entry) {
+    let y = null;
+    entry.el.addEventListener('touchstart', (e) => { y = e.touches.length === 1 ? e.touches[0].clientY : null; }, { passive: true });
+    entry.el.addEventListener('touchmove', (e) => {
+      if (y === null) return;
+      const line = entry.el.clientHeight / entry.term.rows || 16;
+      const lines = Math.trunc((y - e.touches[0].clientY) / line);
+      if (lines === 0) return;
+      entry.term.scrollLines(lines);
+      y -= lines * line;
+    }, { passive: true });
+  }
+
+  return {
+    ensure,
+    get: (id) => entries.get(id),
+    ids: () => [...entries.keys()],
+
+    // mount shows the terminal inside container.
+    mount(id, container) {
+      const entry = ensure(id);
+      if (entry.el.parentNode !== container) container.append(entry.el);
+      if (!entry.term.element) entry.term.open(entry.el);
+      refit(entry);
+    },
+
+    write(entry, data, end, done) {
+      if (entry.clearAt > 0 && end >= entry.clearAt) {
+        // The modes of the connection before end here.
+        const n = cutAt(data, end, entry.clearAt);
+        entry.clearAt = 0;
+        if (n > 0) entry.term.write(data.subarray(0, n));
+        entry.term.write(NEW_CONNECTION);
+        data = data.subarray(n);
+      }
+      entry.term.write(data, () => {
+        entry.rendered = end;
+        done();
+      });
+    },
+
+    // newConnection clears the modes of the old one, before its output.
+    newConnection(id) {
+      entries.get(id)?.term.write(NEW_CONNECTION);
+    },
+
+    // reset in the order of the writes already queued.
+    reset(entry) {
+      entry.rendered = 0;
+      entry.term.write('', () => entry.term.reset());
+    },
+
+    configure({ fontSize, fontFamily, scrollback, flavour }) {
+      options = { fontSize, fontFamily: fontStack(fontFamily), scrollback, theme: xtermTheme(flavour) };
+      for (const entry of entries.values()) {
+        Object.assign(entry.term.options, options);
+        refit(entry);
+      }
+    },
+
+    dispose(id) {
+      const entry = entries.get(id);
+      if (!entry) return;
+      entries.delete(id);
+      entry.el.remove();
+      entry.term.dispose();
+    },
+
+    text(id) {
+      const buffer = entries.get(id)?.term.buffer.active;
+      if (!buffer) return '';
+      const lines = [];
+      for (let i = 0; i < buffer.length; i++) lines.push(buffer.getLine(i)?.translateToString(true) ?? '');
+      return lines.join('\n').replace(/\s+$/, '');
+    },
+  };
+}

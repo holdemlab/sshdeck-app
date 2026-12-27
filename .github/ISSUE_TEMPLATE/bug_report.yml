@@ -1,0 +1,31 @@
+name: Bug report
+description: Something does not work as it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! Please **remove passwords, private keys, internal host names and IPs** from text and screenshots.
+        Security problems go to [a private report](https://github.com/holdemlab/sshdeck-app/security/advisories/new) instead.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, what you got instead. Quote the exact error.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: App version
+      description: Settings, About
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System
+      description: The operating system or phone, and the desktop on Linux
+      placeholder: Ubuntu 24.04, GNOME, Wayland
+    validations:
+      required: true

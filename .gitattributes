@@ -1,0 +1,5 @@
+* text=auto eol=lf
+# Windows needs CRLF in batch files.
+*.bat text eol=crlf
+# The fonts and their licences are shipped byte for byte.
+frontend/public/fonts/** -text
