@@ -27,12 +27,15 @@ func TestUpdateConstants(t *testing.T) {
 
 // fakeUpdater records its calls and their contexts.
 type fakeUpdater struct {
-	inPlace  bool
-	version  string
-	checkErr error
-	applyErr error
-	onCheck  func() // called without the lock
-	onApply  func()
+	inPlace   bool
+	byPackage bool
+	version   string
+	checkErr  error
+	applyErr  error
+	dismissed bool   // the password window was closed: Apply returns false, nil
+	restart   bool   // Apply returns true together with applyErr
+	onCheck   func() // called without the lock
+	onApply   func()
 
 	mu    sync.Mutex
 	calls []string
@@ -63,6 +66,8 @@ func (u *fakeUpdater) made() []string {
 
 func (u *fakeUpdater) InPlace() bool { u.record("InPlace", nil); return u.inPlace }
 
+func (u *fakeUpdater) Package() bool { u.record("Package", nil); return u.byPackage }
+
 func (u *fakeUpdater) Check(ctx context.Context) (string, error) {
 	u.record("Check", ctx)
 	if u.onCheck != nil {
@@ -71,12 +76,12 @@ func (u *fakeUpdater) Check(ctx context.Context) (string, error) {
 	return u.version, u.checkErr
 }
 
-func (u *fakeUpdater) Apply(ctx context.Context) error {
+func (u *fakeUpdater) Apply(ctx context.Context) (bool, error) {
 	u.record("Apply", ctx)
 	if u.onApply != nil {
 		u.onApply()
 	}
-	return u.applyErr
+	return u.restart || (!u.dismissed && u.applyErr == nil), u.applyErr
 }
 
 func updating(t *testing.T, u *fakeUpdater) *fixture {
@@ -113,18 +118,20 @@ func TestBootCanUpdate(t *testing.T) {
 func TestCheckUpdate(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
-		version string
-		inPlace bool
-		want    app.UpdateInfo
+		version            string
+		inPlace, byPackage bool
+		want               app.UpdateInfo
 	}{
-		"up to date":         {"", true, app.UpdateInfo{InPlace: true}},
-		"up to date, manual": {"", false, app.UpdateInfo{}},
-		"newer":              {"0.2.0", true, app.UpdateInfo{Available: true, Version: "0.2.0", InPlace: true}},
-		"newer, manual":      {"0.2.0", false, app.UpdateInfo{Available: true, Version: "0.2.0"}},
+		"up to date":         {"", true, false, app.UpdateInfo{InPlace: true}},
+		"up to date, manual": {"", false, false, app.UpdateInfo{}},
+		"newer":              {"0.2.0", true, false, app.UpdateInfo{Available: true, Version: "0.2.0", InPlace: true}},
+		"newer, manual":      {"0.2.0", false, false, app.UpdateInfo{Available: true, Version: "0.2.0"}},
+		"newer, a package": {"0.2.0", true, true,
+			app.UpdateInfo{Available: true, Version: "0.2.0", InPlace: true, Package: true}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			u := &fakeUpdater{version: c.version, inPlace: c.inPlace}
+			u := &fakeUpdater{version: c.version, inPlace: c.inPlace, byPackage: c.byPackage}
 			got, err := updating(t, u).svc.CheckUpdate()
 			check(t, err)
 			if got != c.want {
@@ -137,6 +144,25 @@ func TestCheckUpdate(t *testing.T) {
 				t.Errorf("time left to the deadline of Check = %v", u.left)
 			}
 		})
+	}
+}
+
+// A closed password window is no failure: the page knows the code and says
+// nothing.
+func TestInstallUpdateDismissed(t *testing.T) {
+	t.Parallel()
+	u := &fakeUpdater{inPlace: true, byPackage: true, version: "0.2.0", dismissed: true}
+	f := updating(t, u)
+	for range 2 { // nothing stays locked
+		err := f.svc.InstallUpdate()
+		wantCode(t, err, app.CodeCanceled)
+		var e *app.Error
+		if errors.As(err, &e) && e.Msg != "the password window was dismissed" {
+			t.Errorf("message = %q", e.Msg)
+		}
+	}
+	if got := u.made(); !slices.Equal(got, []string{"InPlace", "Check", "Apply", "InPlace", "Check", "Apply"}) {
+		t.Errorf("calls = %v", got)
 	}
 }
 
@@ -182,6 +208,8 @@ func TestInstallUpdateRefusals(t *testing.T) {
 		"check fails": {&fakeUpdater{inPlace: true, checkErr: cause}, app.CodeIO, cause, []string{"Check"}},
 		"nothing new": {&fakeUpdater{inPlace: true}, app.CodeNotFound, nil, []string{"Check"}},
 		"apply fails": {&fakeUpdater{inPlace: true, version: "0.2.0", applyErr: cause}, app.CodeIO, cause, []string{"Check", "Apply"}},
+		"installed, no restart": {&fakeUpdater{inPlace: true, version: "0.2.0", applyErr: cause, restart: true},
+			app.CodeIO, cause, []string{"Check", "Apply"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

@@ -1,7 +1,8 @@
-// Package selfupdate replaces the running sshdeck-app with a newer GitHub
-// release, using the Wails updater. It fails closed: a release without a
-// SHA-256 for its asset is never downloaded. Nothing runs unless it is asked
-// to.
+// Package selfupdate brings the running sshdeck-app up to a newer GitHub
+// release: a copy that may write where it is replaces itself with the Wails
+// updater, a copy of a system package installs the new package. It fails
+// closed: a release without a SHA-256 for its asset is never downloaded.
+// Nothing runs unless it is asked to.
 package selfupdate
 
 import (
@@ -41,8 +42,8 @@ var (
 	ErrNoChecksum = errors.New("selfupdate: the release has no checksum for its asset")
 	// ErrNoRelease means that there is nothing to install.
 	ErrNoRelease = errors.New("selfupdate: no newer release was found by the last check")
-	// ErrNotInPlace means that the copy is where it cannot write, for example
-	// installed by a system package.
+	// ErrNotInPlace means that the copy cannot replace itself: it is where it
+	// cannot write, on a phone, or installed by a system package.
 	ErrNotInPlace = errors.New("selfupdate: this copy cannot replace itself")
 )
 
@@ -57,6 +58,8 @@ func AssetName(goos, goarch string) string {
 		return "update_windows_amd64.exe"
 	case "darwin/amd64", "darwin/arm64":
 		return "sshdeck-app_darwin_universal.zip"
+	case "android/arm64":
+		return "sshdeck-app_android_arm64.apk"
 	}
 	return ""
 }
@@ -92,15 +95,23 @@ type Options struct {
 	BaseURL    string // "" = https://api.github.com; tests pass an httptest URL
 	GOOS       string // "" = runtime.GOOS
 	GOARCH     string // "" = runtime.GOARCH
-	Executable string // "" = os.Executable(); only for the in-place probe
+	Executable string // "" = os.Executable()
+	System     System // nil = the real machine
 }
 
 // Updater checks for and installs releases. It is not safe for concurrent use.
 type Updater struct {
-	opts    Options
-	asset   string
-	bound   *updater.Updater // nil before Bind
-	pending string           // the version found by the last Check
+	opts     Options
+	asset    string
+	bound    *updater.Updater // nil before Bind
+	provider *github.Provider
+	release  *updater.Release // found by the last Check
+
+	// how this copy is installed, set once by resolve
+	resolved bool
+	exe      string // Linux only; "" when it cannot be found
+	owned    bool   // it is, or may be, a file of the sshdeck-app system package
+	format   string // "deb" or "rpm" when the package manager updates it
 }
 
 // New returns an Updater. It touches neither the network nor the disk.
@@ -117,6 +128,9 @@ func New(o Options) (*Updater, error) {
 	}
 	if !versionFormat.MatchString(o.Version) {
 		return nil, fmt.Errorf("selfupdate: the version %q is not X.Y.Z", o.Version)
+	}
+	if o.System == nil {
+		o.System = machine{}
 	}
 	return &Updater{opts: o, asset: asset}, nil
 }
@@ -154,20 +168,33 @@ func (s *Updater) Bind(u *updater.Updater) error {
 	if err != nil {
 		return fmt.Errorf("selfupdate: %w", err)
 	}
-	s.bound = u
+	s.bound, s.provider = u, provider
 	return nil
 }
 
-// InPlace reports whether this copy can replace itself. It probes on each call.
+// InPlace reports whether this copy can install an update itself. For a copy
+// that replaces itself it probes on each call.
 func (s *Updater) InPlace() bool {
-	exe := s.opts.Executable
-	if exe == "" {
-		var err error
-		if exe, err = os.Executable(); err != nil {
-			return false
+	if s.opts.GOOS == "android" {
+		return false
+	}
+	s.resolve()
+	if s.owned {
+		// never swapped, even where it could be written: the package database
+		// would no longer describe it
+		return s.format != ""
+	}
+	exe := s.exe
+	if s.opts.GOOS != "linux" {
+		exe = s.opts.Executable
+		if exe == "" {
+			var err error
+			if exe, err = os.Executable(); err != nil {
+				return false
+			}
 		}
 	}
-	return Writable(filepath.Dir(Target(exe, s.opts.GOOS)))
+	return exe != "" && Writable(filepath.Dir(Target(exe, s.opts.GOOS)))
 }
 
 // Check returns the version of a newer release, or "" when there is none.
@@ -175,7 +202,8 @@ func (s *Updater) Check(ctx context.Context) (string, error) {
 	if s.bound == nil {
 		return "", ErrNotBound
 	}
-	s.pending = ""
+	s.resolve() // decides which asset to look for
+	s.release = nil
 	release, err := s.bound.Check(ctx)
 	if err != nil {
 		return "", fmt.Errorf("selfupdate: check: %w", err)
@@ -187,18 +215,19 @@ func (s *Updater) Check(ctx context.Context) (string, error) {
 	if release.Verification == nil || len(release.Verification.Digest) == 0 {
 		return "", ErrNoChecksum
 	}
-	s.pending = release.Version
-	return s.pending, nil
+	s.release = release
+	return release.Version, nil
 }
 
-// Download fetches, verifies and stages the release of the last Check.
+// Download fetches, verifies and stages the release of the last Check, for a
+// copy that replaces itself.
 func (s *Updater) Download(ctx context.Context) error {
 	switch {
 	case s.bound == nil:
 		return ErrNotBound
-	case !s.InPlace():
+	case !s.InPlace() || s.Package():
 		return ErrNotInPlace
-	case s.pending == "":
+	case s.release == nil:
 		return ErrNoRelease
 	}
 	if err := s.bound.DownloadAndInstall(ctx); err != nil {
@@ -207,13 +236,20 @@ func (s *Updater) Download(ctx context.Context) error {
 	return nil
 }
 
-// Apply downloads the release of the last Check and restarts into it.
-func (s *Updater) Apply(ctx context.Context) error {
+// Apply installs the release of the last Check and restarts into it. false with
+// a nil error means that the password window was dismissed and nothing changed.
+func (s *Updater) Apply(ctx context.Context) (installed bool, err error) {
+	if s.bound == nil {
+		return false, ErrNotBound
+	}
+	if s.Package() {
+		return s.applyPackage(ctx)
+	}
 	if err := s.Download(ctx); err != nil {
-		return err
+		return false, err
 	}
 	if err := s.bound.Restart(ctx); err != nil {
-		return fmt.Errorf("selfupdate: restart: %w", err)
+		return false, fmt.Errorf("selfupdate: restart: %w", err)
 	}
-	return nil
+	return true, nil
 }

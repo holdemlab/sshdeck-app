@@ -155,7 +155,7 @@ jobs:
   package-linux:
     needs: version
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     env:
       VERSION: ${{ needs.version.outputs.version }}
     steps:
@@ -173,6 +173,16 @@ jobs:
       - run: bash scripts/install-wails3.sh
       - run: bash scripts/package.sh linux
       - run: dpkg-deb --contents dist/sshdeck-app_linux_amd64.deb | grep 'usr/bin/sshdeck-app'
+      # Installs the packages with the commands the updater runs as root, then
+      # asks who owns the program as the updater does.
+      - run: |
+          docker run --rm -e DEBIAN_FRONTEND=noninteractive -v "$PWD/dist:/dist:ro" ubuntu:24.04 sh -c '
+            apt-get update -q &&
+            /usr/bin/apt-get install --yes --no-remove -o DPkg::Lock::Timeout=60 /dist/sshdeck-app_linux_amd64.deb &&
+            test "$(/usr/bin/dpkg-query --search /usr/bin/sshdeck-app)" = "sshdeck-app: /usr/bin/sshdeck-app"'
+          docker run --rm -v "$PWD/dist:/dist:ro" fedora:latest sh -c '
+            /usr/bin/dnf install --assumeyes /dist/sshdeck-app_linux_amd64.rpm &&
+            test "$(/usr/bin/rpm --query --file --queryformat "%{NAME}\n" /usr/bin/sshdeck-app)" = "sshdeck-app"'
       - uses: actions/upload-artifact@v7
         with:
           name: dist-linux
@@ -234,9 +244,42 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # The APK is built and checked on every run. It is debug-signed here: the
+  # release key is only in sign-android, where no dependency of the build runs.
+  package-android:
+    needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.26"
+          check-latest: true
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      # a skipped lane is a failure here
+      - run: |
+          out="$(bash scripts/test.sh android)" || { echo "$out"; exit 1; }
+          echo "$out"
+          echo "$out" | grep -qx 'PASS android'
+        env:
+          VERSION: ${{ needs.version.outputs.release == 'true' && needs.version.outputs.version || '' }}
+      # not dist-*: the release must never collect it
+      - uses: actions/upload-artifact@v7
+        if: needs.version.outputs.release == 'true'
+        with:
+          name: apk-to-sign
+          path: bin/sshdeck.apk
+          if-no-files-found: error
+          retention-days: 7
+
   # One required check for branch protection.
   checks:
-    needs: [version, static, go, web, desktop, e2e, vuln, windows, package-linux, package-windows, package-macos]
+    needs: [version, static, go, web, desktop, e2e, vuln, windows, package-linux, package-windows, package-macos, package-android]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -248,8 +291,48 @@ jobs:
           echo "$NEEDS"
           echo "$NEEDS" | jq -e 'all(.[]; .result == "success")'
 
-  release:
+  # The environment holds the signing key and admits master only.
+  sign-android:
     needs: [checks, version]
+    if: github.repository == 'holdemlab/sshdeck-app' && github.event_name == 'push' && github.ref == 'refs/heads/master' && needs.version.outputs.release == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: android-signing
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: apk-to-sign
+          path: bin
+      - name: sign the release APK
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_CERT_SHA256: ${{ secrets.ANDROID_CERT_SHA256 }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::warning title=No Android APK::The signing key is not configured (see CONTRIBUTING.md): this release has no APK."
+            exit 0
+          fi
+          umask 077
+          ANDROID_KEYSTORE_FILE="$RUNNER_TEMP/release.keystore"
+          export ANDROID_KEYSTORE_FILE
+          trap 'rm -f "$ANDROID_KEYSTORE_FILE"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode >"$ANDROID_KEYSTORE_FILE"
+          bash scripts/package.sh android
+      - uses: actions/upload-artifact@v7
+        if: hashFiles('dist/sshdeck-app_android_arm64.apk') != ''
+        with:
+          name: dist-android
+          path: dist
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    needs: [checks, sign-android, version]
     if: github.repository == 'holdemlab/sshdeck-app' && github.event_name == 'push' && github.ref == 'refs/heads/master' && needs.version.outputs.release == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15

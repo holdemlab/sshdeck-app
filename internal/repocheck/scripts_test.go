@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -147,16 +148,20 @@ func (s *sandbox) sums() string {
 	return string(b)
 }
 
-func wantSums() string {
+const apk = "sshdeck-app_android_arm64.apk"
+
+// wantSums is SHA256SUMS of the nine assets, after those given first.
+func wantSums(first ...string) string {
 	var b strings.Builder
-	for _, a := range assets {
+	for _, a := range append(first, assets...) {
 		fmt.Fprintf(&b, "%x  %s\n", sha256.Sum256([]byte("content of "+a)), a)
 	}
 	return b.String()
 }
 
-// uploaded checks that there was one upload of the ten files, and nothing else.
-func (s *sandbox) uploaded(tag string) {
+// uploaded checks that there was one upload of the nine assets, the extra ones
+// and SHA256SUMS, and nothing else.
+func (s *sandbox) uploaded(tag string, extra ...string) {
 	s.t.Helper()
 	up := s.calls("gh release upload ")
 	if len(up) != 1 {
@@ -172,7 +177,7 @@ func (s *sandbox) uploaded(tag string) {
 			names = append(names, filepath.Base(a))
 		}
 	}
-	if want := sorted(append(slices.Clone(assets), "SHA256SUMS")); !slices.Equal(sorted(names), want) {
+	if want := sorted(append(append(slices.Clone(assets), extra...), "SHA256SUMS")); !slices.Equal(sorted(names), want) {
 		s.t.Errorf("uploaded %v\nwant %v", names, want)
 	}
 }
@@ -309,6 +314,40 @@ func TestPublishFailures(t *testing.T) {
 	}
 }
 
+// The APK is optional: with it there are eleven files, without it the release
+// says so and goes out with ten.
+func TestPublishAndroidAPK(t *testing.T) {
+	t.Parallel()
+	const notice = "no Android APK in this release"
+	for name, present := range map[string]bool{"with": true, "without": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := release(t)
+			var extra []string
+			if present {
+				extra = []string{apk}
+				s.write("dist/"+apk, "content of "+apk)
+			}
+			env := []string{"GH_TOKEN=test-token", "FAKE_TAGS=v0.2.0\n", "FAKE_VIEW=0"}
+			out, errs, code := s.run(env, "publish-release.sh", "0.2.0", "dist")
+			if code != 0 {
+				t.Fatalf("exit %d: %s%s", code, out, errs)
+			}
+			if strings.Contains(errs, notice) == present {
+				t.Errorf("stderr = %q", errs)
+			}
+			s.uploaded("v0.2.0", extra...)
+			if got := s.sums(); got != wantSums(extra...) {
+				t.Errorf("SHA256SUMS:\n%s\nwant:\n%s", got, wantSums(extra...))
+			}
+			dry, _, code := s.run([]string{"DRY_RUN=1"}, "publish-release.sh", "0.2.0", "dist")
+			if code != 0 || strings.Contains(dry, apk) != present {
+				t.Errorf("dry run: exit %d, %q", code, dry)
+			}
+		})
+	}
+}
+
 // --- package.sh --------------------------------------------------------------
 
 // packaging is a sandbox for package.sh with build tools that do nothing.
@@ -332,14 +371,15 @@ func TestPackageUsage(t *testing.T) {
 		env  []string
 		args []string
 	}{
-		"no target":      {[]string{"VERSION=1.2.3"}, nil},
-		"unknown target": {[]string{"VERSION=1.2.3"}, []string{"android"}},
-		"two targets":    {[]string{"VERSION=1.2.3"}, []string{"linux", "windows"}},
-		"no version":     {nil, []string{"linux"}},
-		"empty version":  {[]string{"VERSION="}, []string{"windows"}},
-		"short version":  {[]string{"VERSION=1.2"}, []string{"linux"}},
-		"v prefix":       {[]string{"VERSION=v1.2.3"}, []string{"darwin"}},
-		"injection":      {[]string{"VERSION=1.2.3 -X main.x=y"}, []string{"linux"}},
+		"no target":           {[]string{"VERSION=1.2.3"}, nil},
+		"unknown target":      {[]string{"VERSION=1.2.3"}, []string{"ios"}},
+		"android, no version": {nil, []string{"android"}},
+		"two targets":         {[]string{"VERSION=1.2.3"}, []string{"linux", "windows"}},
+		"no version":          {nil, []string{"linux"}},
+		"empty version":       {[]string{"VERSION="}, []string{"windows"}},
+		"short version":       {[]string{"VERSION=1.2"}, []string{"linux"}},
+		"v prefix":            {[]string{"VERSION=v1.2.3"}, []string{"darwin"}},
+		"injection":           {[]string{"VERSION=1.2.3 -X main.x=y"}, []string{"linux"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -432,6 +472,348 @@ func TestBuildLinuxVersion(t *testing.T) {
 			}
 			if got := s.calls(""); len(got) != 0 {
 				t.Errorf("something was built: %v", got)
+			}
+		})
+	}
+}
+
+// --- build-android.sh --------------------------------------------------------
+
+// droid is a sandbox for build-android.sh with an SDK, an NDK and a Gradle that
+// only make the files the script looks for.
+func droid(t *testing.T) (*sandbox, []string) {
+	t.Helper()
+	s := newSandbox(t, "build-android.sh")
+	s.fake("go", "exit 0")
+	s.fake("npm", "exit 0")
+	s.write("ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android21-clang", "#!/bin/sh\n")
+	s.write("build/android/gradlew", `#!/bin/sh
+echo "gradlew $*" >>"$FAKE_LOG"
+mkdir -p app/build/outputs/apk/release app/build/outputs/apk/debug
+echo apk >app/build/outputs/apk/release/app-release.apk
+echo apk >app/build/outputs/apk/debug/app-debug.apk`)
+	for _, dir := range []string{"sdk", "jdk"} {
+		s.write(dir+"/keep", "")
+	}
+	return s, []string{"ANDROID_HOME=" + filepath.Join(s.root, "sdk"), "ANDROID_NDK_HOME=" + filepath.Join(s.root, "ndk"),
+		"JAVA_HOME=" + filepath.Join(s.root, "jdk")}
+}
+
+func TestBuildAndroidVersion(t *testing.T) {
+	t.Parallel()
+	const unset = "-" // VERSION is not in the environment at all
+	const stamped = "-ldflags=-w -s -X github.com/holdemlab/sshdeck-app/internal/app.Version="
+	for name, c := range map[string]struct {
+		version, ldflags, gradle string
+		args                     []string
+	}{
+		"unstamped":      {unset, "-ldflags=-w -s -o ", "gradlew --quiet assembleRelease", nil},
+		"empty is unset": {"", "-ldflags=-w -s -o ", "gradlew --quiet assembleRelease", nil},
+		"stamped": {"1.2.3", stamped + "1.2.3 -o ",
+			"gradlew --quiet -PappVersionName=1.2.3 -PappVersionCode=1002003 assembleRelease", nil},
+		"stamped debug": {"0.10.7", stamped + "0.10.7 -o ",
+			"gradlew --quiet -PappVersionName=0.10.7 -PappVersionCode=10007 assembleDebug", []string{"--debug"}},
+		"the largest": {"2099.999.999", stamped + "2099.999.999 -o ",
+			"gradlew --quiet -PappVersionName=2099.999.999 -PappVersionCode=2099999999 assembleRelease", nil},
+		"leading zeros are decimal": {"1.08.09", stamped + "1.08.09 -o ",
+			"gradlew --quiet -PappVersionName=1.08.09 -PappVersionCode=1008009 assembleRelease", nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s, env := droid(t)
+			if c.version != unset {
+				env = append(env, "VERSION="+c.version)
+			}
+			out, errs, code := s.run(env, "build-android.sh", c.args...)
+			if code != 0 {
+				t.Fatalf("exit %d: %s%s", code, out, errs)
+			}
+			if build := s.calls("go build "); len(build) != 1 || !strings.Contains(build[0], c.ldflags) {
+				t.Errorf("go build calls = %v, want %q", build, c.ldflags)
+			}
+			if got := s.calls("gradlew "); !slices.Equal(got, []string{c.gradle}) {
+				t.Errorf("gradle calls = %v, want %q", got, c.gradle)
+			}
+		})
+	}
+	// the version is checked before anything, the SDK included
+	for _, v := range []string{"1.2", "v1.2.3", "1.2.3-rc1", "1.2.3 -X main.x=y", "1.2.3;true", "latest",
+		"1.1000.0", "1.0.1000", "2100.0.0"} {
+		t.Run("refused "+v, func(t *testing.T) {
+			t.Parallel()
+			s, _ := droid(t)
+			before := s.files()
+			_, errs, code := s.run([]string{"VERSION=" + v, "ANDROID_HOME=" + filepath.Join(s.root, "none")},
+				"build-android.sh")
+			if code != 2 || !strings.Contains(errs, "usage") {
+				t.Errorf("exit %d, stderr %q; want 2 and the usage", code, errs)
+			}
+			if got := s.calls(""); len(got) != 0 || !slices.Equal(s.files(), before) {
+				t.Errorf("something ran or was written: %v", got)
+			}
+		})
+	}
+}
+
+// --- package.sh android ------------------------------------------------------
+
+var digest = strings.Repeat("0123456789abcdef", 4)
+
+const storePassword, keyPassword = "store-secret-1", "key-secret-2"
+
+// signer is the output of apksigner for one signer.
+func signer(n int, sha256 string) string {
+	return fmt.Sprintf("Signer #%d certificate DN: CN=x\nSigner #%[1]d certificate SHA-256 digest: %s\n"+
+		"Signer #%[1]d certificate SHA-1 digest: 00ff\nSigner #%[1]d public key SHA-256 digest: %s\n",
+		n, sha256, strings.Repeat("f", 64))
+}
+
+// badging is the first lines of "aapt2 dump badging".
+func badging(version string) string {
+	return "package: name='io.github.holdemlab.sshdeck' versionCode='1002003' versionName='" + version +
+		"' platformBuildVersionName='16'\nminSdkVersion:'35'\n"
+}
+
+const debugAPK = "the debug-signed apk"
+
+// signable is a sandbox for package.sh android: a built APK, a fake apksigner
+// and aapt2, and an environment with everything the signing needs. Whatever
+// could build something only logs that it ran. There is no wails3 CLI.
+func signable(t *testing.T) (*sandbox, map[string]string) {
+	t.Helper()
+	s := newSandbox(t, "package.sh")
+	for _, tool := range []string{"go", "npm", "gradle"} {
+		s.fake(tool, "exit 0")
+	}
+	s.write("scripts/build-android.sh", `echo "build-android" >>"$FAKE_LOG"`)
+	s.write("build/android/gradlew", "#!/bin/sh\necho gradlew >>\"$FAKE_LOG\"\n")
+	s.write("bin/sshdeck.apk", debugAPK)
+	s.write("release.keystore", "key")
+	// 9 sorts after 36 as text: the newest version is meant
+	for _, tool := range []string{"apksigner", "aapt2"} {
+		s.write("sdk/build-tools/9.0.0/"+tool, "#!/bin/sh\necho old-"+tool+" >>\"$FAKE_LOG\"\nexit 1\n")
+	}
+	s.write("sdk/build-tools/36.0.0/aapt2", `#!/bin/sh
+echo "aapt2 $*" >>"$FAKE_LOG"
+cat "$FAKE_ROOT/badging"
+exit "${FAKE_AAPT:-0}"`)
+	// signing writes a marked copy to --out; verifying keeps what it was shown
+	s.write("sdk/build-tools/36.0.0/apksigner", `#!/bin/sh
+echo "apksigner $*" >>"$FAKE_LOG"
+for last; do :; done
+if [ "$1" = sign ]; then
+  printf '%s %s' "$ANDROID_KEYSTORE_PASSWORD" "$ANDROID_KEY_PASSWORD" >"$FAKE_ROOT/passwords"
+  out=
+  while [ $# -gt 1 ]; do
+    [ "$1" = --out ] && out=$2
+    shift
+  done
+  { printf 'signed: '; cat "$last"; } >"$out"
+  exit "${FAKE_SIGN:-0}"
+fi
+cat "$last" >"$FAKE_ROOT/verified"
+cat "$FAKE_ROOT/certs"
+exit "${FAKE_VERIFY:-0}"`)
+	s.write("certs", signer(1, digest))
+	s.write("badging", badging("1.2.3"))
+	colons := []string{}
+	for i := 0; i < len(digest); i += 2 {
+		colons = append(colons, strings.ToUpper(digest[i:i+2]))
+	}
+	return s, map[string]string{
+		"VERSION": "1.2.3", "ANDROID_HOME": filepath.Join(s.root, "sdk"), "TMPDIR": t.TempDir(),
+		"ANDROID_KEYSTORE_FILE":     filepath.Join(s.root, "release.keystore"),
+		"ANDROID_KEYSTORE_PASSWORD": storePassword, "ANDROID_KEY_ALIAS": "sshdeck", "ANDROID_KEY_PASSWORD": keyPassword,
+		"ANDROID_CERT_SHA256": strings.Join(colons, ":"), // as keytool prints it
+	}
+}
+
+// android runs package.sh android. No password may show in the output or in a
+// command line, and nothing may stay in the temporary directory.
+func (s *sandbox) android(env map[string]string) (stdout, stderr string, exit int) {
+	s.t.Helper()
+	var list []string
+	for name, v := range env {
+		list = append(list, name+"="+v)
+	}
+	stdout, stderr, exit = s.run(list, "package.sh", "android")
+	for _, secret := range []string{storePassword, keyPassword} {
+		if strings.Contains(stdout+stderr+strings.Join(s.calls(""), "\n"), secret) {
+			s.t.Error("a password is in the output or in a command line")
+		}
+	}
+	if left, err := os.ReadDir(env["TMPDIR"]); err != nil || len(left) != 0 {
+		s.t.Errorf("left in the temporary directory: %v (%v)", left, err)
+	}
+	return stdout, stderr, exit
+}
+
+func (s *sandbox) content(path string) (string, bool) {
+	b, err := os.ReadFile(filepath.Join(s.root, path))
+	return string(b), err == nil
+}
+
+// It signs the APK that was built, and builds nothing.
+func TestPackageAndroid(t *testing.T) {
+	t.Parallel()
+	for name, change := range map[string]func(*sandbox, map[string]string){
+		"as keytool prints the digest": func(*sandbox, map[string]string) {},
+		"a plain digest":               func(_ *sandbox, env map[string]string) { env["ANDROID_CERT_SHA256"] = digest },
+		"one signer named twice":       func(s *sandbox, _ map[string]string) { s.write("certs", signer(1, digest)+signer(2, digest)) },
+		"the SDK in the home directory": func(s *sandbox, env map[string]string) {
+			delete(env, "ANDROID_HOME")
+			if err := os.MkdirAll(filepath.Join(s.root, "Android"), 0o755); err != nil {
+				s.t.Fatal(err)
+			}
+			if err := os.Rename(filepath.Join(s.root, "sdk"), filepath.Join(s.root, "Android", "Sdk")); err != nil {
+				s.t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s, env := signable(t)
+			change(s, env)
+			out, errs, code := s.android(env)
+			if code != 0 {
+				t.Fatalf("exit %d: %s%s", code, out, errs)
+			}
+			if out != "dist/"+apk+"\n" {
+				t.Errorf("stdout = %q, want the one path", out)
+			}
+			calls := s.calls("")
+			if len(calls) != 3 || calls[0] != "aapt2 dump badging bin/sshdeck.apk" {
+				t.Fatalf("calls = %q, want the version check, sign and verify", calls)
+			}
+			sign := regexp.MustCompile("^apksigner sign --ks " + regexp.QuoteMeta(env["ANDROID_KEYSTORE_FILE"]) +
+				" --ks-key-alias sshdeck --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD" +
+				` --out (\S+) bin/sshdeck\.apk$`).FindStringSubmatch(calls[1])
+			if sign == nil {
+				t.Fatalf("sign call = %q", calls[1])
+			}
+			if !strings.HasPrefix(sign[1], env["TMPDIR"]+"/") {
+				t.Errorf("signed into %q, want the temporary directory", sign[1])
+			}
+			if want := "apksigner verify --print-certs " + sign[1]; calls[2] != want {
+				t.Errorf("verify call = %q, want %q", calls[2], want)
+			}
+			// apksigner reads the passwords from its environment
+			if got, _ := s.content("passwords"); got != storePassword+" "+keyPassword {
+				t.Error("apksigner did not get the passwords in its environment")
+			}
+			const signed = "signed: " + debugAPK
+			for path, want := range map[string]string{"verified": signed, "dist/" + apk: signed, "bin/sshdeck.apk": debugAPK} {
+				if got, _ := s.content(path); got != want {
+					t.Errorf("%s = %q, want %q", path, got, want)
+				}
+			}
+			if info, err := os.Stat(filepath.Join(s.root, "dist", apk)); err != nil || info.Mode().Perm() != 0o644 {
+				t.Errorf("mode of the APK: %v %v", info, err)
+			}
+		})
+	}
+}
+
+// Without the APK, the whole key or the tools nothing is signed or written.
+func TestPackageAndroidMissing(t *testing.T) {
+	t.Parallel()
+	variable := func(name, value string) func(*sandbox, map[string]string) {
+		return func(_ *sandbox, env map[string]string) { env[name] = value }
+	}
+	without := func(path string) func(*sandbox, map[string]string) {
+		return func(s *sandbox, _ map[string]string) {
+			if err := os.Remove(filepath.Join(s.root, path)); err != nil {
+				s.t.Fatal(err)
+			}
+		}
+	}
+	type missing struct {
+		change func(*sandbox, map[string]string)
+		name   string
+	}
+	cases := map[string]missing{
+		"no APK": {without("bin/sshdeck.apk"), "bin/sshdeck.apk: run scripts/build-android.sh"},
+		// the newest build tools count, not an older directory that has the tool
+		"no apksigner": {without("sdk/build-tools/36.0.0/apksigner"), "apksigner"},
+		"no aapt2":     {without("sdk/build-tools/36.0.0/aapt2"), "aapt2"},
+		"no SDK":       {variable("ANDROID_HOME", "/nonexistent"), "apksigner"},
+	}
+	for name, c := range map[string]struct{ variable, value string }{
+		"no keystore":             {"ANDROID_KEYSTORE_FILE", ""},
+		"a keystore not there":    {"ANDROID_KEYSTORE_FILE", "/nonexistent/release.keystore"},
+		"a directory as keystore": {"ANDROID_KEYSTORE_FILE", "."},
+		"no store password":       {"ANDROID_KEYSTORE_PASSWORD", ""},
+		"no alias":                {"ANDROID_KEY_ALIAS", ""},
+		"no key password":         {"ANDROID_KEY_PASSWORD", ""},
+		"no digest":               {"ANDROID_CERT_SHA256", ""},
+		"a short digest":          {"ANDROID_CERT_SHA256", digest[1:]},
+		"a long digest":           {"ANDROID_CERT_SHA256", digest + "0"},
+		"not hex":                 {"ANDROID_CERT_SHA256", "g" + digest[1:]},
+	} {
+		cases[name] = missing{variable(c.variable, c.value), c.variable}
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s, env := signable(t)
+			c.change(s, env)
+			before := s.files()
+			out, errs, code := s.android(env)
+			if code != 3 || lastLine(errs) != "missing "+c.name || out != "" {
+				t.Errorf("exit %d, stdout %q, stderr %q; want 3 and %q", code, out, errs, "missing "+c.name)
+			}
+			if got := s.calls(""); len(got) != 0 || !slices.Equal(s.files(), before) {
+				t.Errorf("something ran or was written: %v", got)
+			}
+		})
+	}
+}
+
+// Whatever fails, no APK is in dist: neither an earlier one nor the debug-signed
+// input.
+func TestPackageAndroidFailures(t *testing.T) {
+	t.Parallel()
+	const refused = "the signed APK does not have the expected certificate"
+	const stale = "bin/sshdeck.apk is not version 1.2.3"
+	other := strings.Repeat("a", 64)
+	for name, c := range map[string]struct {
+		certs, badging string
+		env            map[string]string
+		stderr         string
+		signed         bool // whether it got as far as signing
+	}{
+		"aapt2 fails":               {env: map[string]string{"FAKE_AAPT": "1"}},
+		"an older build":            {badging: badging("0.1.0"), stderr: stale},
+		"a longer version":          {badging: badging("1.2.30"), stderr: stale},
+		"a look-alike version":      {badging: badging("1x2x3"), stderr: stale},
+		"the version on other line": {badging: badging("0.1.0") + "other: versionName='1.2.3'\n", stderr: stale},
+		"no package line":           {badging: "versionName='1.2.3'\n", stderr: stale},
+		"signing fails":             {env: map[string]string{"FAKE_SIGN": "1"}, signed: true},
+		"not verified":              {env: map[string]string{"FAKE_VERIFY": "1"}, signed: true},
+		"another key":               {certs: signer(1, other), stderr: refused, signed: true},
+		"a second signer":           {certs: signer(1, digest) + signer(2, other), stderr: refused, signed: true},
+		"unsigned":                  {certs: "DOES NOT VERIFY\n", stderr: refused, signed: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s, env := signable(t)
+			s.write("dist/"+apk, "an earlier APK")
+			if c.certs != "" {
+				s.write("certs", c.certs)
+			}
+			if c.badging != "" {
+				s.write("badging", c.badging)
+			}
+			maps.Copy(env, c.env)
+			out, errs, code := s.android(env)
+			if code != 1 || out != "" || !strings.Contains(errs, c.stderr) {
+				t.Errorf("exit %d, stdout %q, stderr %q; want 1 and %q", code, out, errs, c.stderr)
+			}
+			if got, ok := s.content("dist/" + apk); ok {
+				t.Errorf("an APK is left in dist: %q", got)
+			}
+			if got := s.calls("apksigner sign "); (len(got) == 1) != c.signed {
+				t.Errorf("sign calls = %v", got)
 			}
 		})
 	}

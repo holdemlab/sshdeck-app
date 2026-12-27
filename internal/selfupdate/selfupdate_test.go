@@ -1,7 +1,8 @@
 // Tests of the self-update: asset names, the in-place probe and the whole
 // check and download against a local release feed. No test touches the real
-// network, and no test calls Apply on a bound updater: Restart would re-execute
-// the test binary.
+// network, and every test hands the updater a fake System: the real one asks the
+// package database and replaces the process. Apply is never allowed to get as far
+// as the Wails Restart, which would re-execute the test binary.
 package selfupdate_test
 
 import (
@@ -54,7 +55,7 @@ func TestAssetName(t *testing.T) {
 		{"linux", "arm64", ""},
 		{"windows", "arm64", ""},
 		{"linux", "386", ""},
-		{"android", "arm64", ""},
+		{"android", "arm64", "sshdeck-app_android_arm64.apk"},
 		{"android", "amd64", ""},
 		{"freebsd", "amd64", ""},
 		{"", "", ""},
@@ -134,6 +135,9 @@ func TestWritable(t *testing.T) {
 
 func newUpdater(t *testing.T, o selfupdate.Options) *selfupdate.Updater {
 	t.Helper()
+	if o.System == nil {
+		o.System = &fakeSystem{} // a machine without any package tool
+	}
 	s, err := selfupdate.New(o)
 	if err != nil {
 		t.Fatalf("New(%+v): %v", o, err)
@@ -351,8 +355,8 @@ func TestBeforeBind(t *testing.T) {
 	if err := s.Download(ctx); !errors.Is(err, selfupdate.ErrNotBound) {
 		t.Errorf("Download = %v", err)
 	}
-	if err := s.Apply(ctx); !errors.Is(err, selfupdate.ErrNotBound) {
-		t.Errorf("Apply = %v", err)
+	if installed, err := s.Apply(ctx); installed || !errors.Is(err, selfupdate.ErrNotBound) {
+		t.Errorf("Apply = %v, %v", installed, err)
 	}
 }
 
@@ -527,6 +531,15 @@ func TestDownloadDigestMismatch(t *testing.T) {
 	}
 }
 
+func TestApplyWithoutACheck(t *testing.T) {
+	t.Parallel()
+	f := newFeed(t, "v0.2.0")
+	s, _ := bound(t, f.options())
+	if installed, err := s.Apply(context.Background()); installed || !errors.Is(err, selfupdate.ErrNoRelease) {
+		t.Errorf("Apply = %v, %v; want false, ErrNoRelease", installed, err)
+	}
+}
+
 func TestDownloadWithoutACheck(t *testing.T) {
 	t.Parallel()
 	f := newFeed(t, "v0.2.0")
@@ -556,6 +569,9 @@ func TestNotInPlace(t *testing.T) {
 	checkVersion(t, s, "0.2.0")
 	if err := s.Download(context.Background()); !errors.Is(err, selfupdate.ErrNotInPlace) {
 		t.Errorf("Download = %v, want ErrNotInPlace", err)
+	}
+	if installed, err := s.Apply(context.Background()); installed || !errors.Is(err, selfupdate.ErrNotInPlace) {
+		t.Errorf("Apply = %v, %v; want false, ErrNotInPlace", installed, err)
 	}
 	if u.DownloadedPath() != "" || slices.Contains(f.asked(), "GET /asset/"+linuxAsset) {
 		t.Error("the payload was downloaded")

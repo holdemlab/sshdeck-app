@@ -146,6 +146,7 @@ func TestBuildScripts(t *testing.T) {
 	// version stamping and the release scripts
 	const stamp = "-X github.com/holdemlab/sshdeck-app/internal/app.Version="
 	contains(t, "build-linux.sh", linux, stamp, "VERSION")
+	contains(t, "build-android.sh", droid, stamp, "VERSION", "-PappVersionName=", "-PappVersionCode=")
 	pkg := script(t, "package.sh")
 	contains(t, "package.sh", pkg, stamp, "VERSION", "-tags production", "-trimpath", "-buildvcs=false", "-w -s", "-H windowsgui",
 		".tools/bin/wails3", "scripts/install-wails3.sh", "scripts/build-linux.sh", "mktemp -d", "trap", ".syso", "dist/",
@@ -155,6 +156,9 @@ func TestBuildScripts(t *testing.T) {
 		"-DREQUEST_EXECUTION_LEVEL=user", "-DINFO_PRODUCTVERSION=", "-DARG_WAILS_AMD64_BINARY=",
 		"sshdeck-app_darwin_universal.zip", "dmg", "lipo", "xattr -cr", "codesign --force --deep --sign -",
 		"codesign --verify --deep --strict", "--keepParent", "MACOSX_DEPLOYMENT_TARGET=12.0")
+	contains(t, "package.sh", pkg, "scripts/build-android.sh", "apksigner", "verify --print-certs", "ANDROID_CERT_SHA256",
+		"dump badging", "env:ANDROID_KEYSTORE_PASSWORD", "env:ANDROID_KEY_PASSWORD",
+		"sshdeck-app_android_arm64.apk")
 	matches(t, "package.sh", pkg, `\bdeb\b`, `\brpm\b`)
 	if server.MatchString(pkg) {
 		t.Error("package.sh uses the server tag")
@@ -183,7 +187,8 @@ func TestGitignore(t *testing.T) {
 	}
 	for _, w := range []string{".tools", ".test-logs", "bin", "frontend/node_modules", "frontend/dist", "frontend/uitest/test-results",
 		"build/android/app/build", "build/android/.gradle", "build/android/app/src/main/jniLibs",
-		"dist", "*.syso", "build/windows/nsis/MicrosoftEdgeWebview2Setup.exe"} {
+		"dist", "*.syso", "build/windows/nsis/MicrosoftEdgeWebview2Setup.exe",
+		"*.keystore", "*.jks", "*.p12"} {
 		if !lines[w] {
 			t.Errorf(".gitignore lacks %s/", w)
 		}

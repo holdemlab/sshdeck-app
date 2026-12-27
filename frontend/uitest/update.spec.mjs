@@ -8,16 +8,20 @@ const RELEASES = 'https://github.com/holdemlab/sshdeck-app/releases/latest';
 const EN = {
   check: 'Check for updates', checking: 'Checking…', latest: 'This is the latest version.',
   available: 'Version v0.2.0 is available.',
-  manual: 'This copy was installed from a package and cannot replace itself. Download the new version from the release page.',
+  manual: 'This copy cannot update itself. Download the new version from the release page.',
   open: 'Open the release page', install: 'Install and restart', confirmTitle: 'Install the update?',
   confirmText: 'sshdeck will download v0.2.0, close every session and tunnel, and restart.',
   installing: 'Downloading and installing…', restarting: 'Restarting…',
+  confirmTextPackage: 'sshdeck will download v0.2.0 and install it with the system\'s package manager, which asks for an '
+    + 'administrator\'s password. Then every session and tunnel is closed and sshdeck restarts.',
 };
 const UK = {
   check: 'Перевірити оновлення', latest: 'Це найновіша версія.', available: 'Доступна версія v0.2.0.',
-  manual: 'Цю копію встановлено з пакета, і вона не може замінити себе. Завантажте нову версію зі сторінки випуску.',
+  manual: 'Ця копія не може оновити себе. Завантажте нову версію зі сторінки випуску.',
   open: 'Відкрити сторінку випуску', install: 'Встановити й перезапустити', confirmTitle: 'Встановити оновлення?',
   confirmText: 'sshdeck завантажить v0.2.0, закриє всі сесії й тунелі та перезапуститься.',
+  confirmTextPackage: 'sshdeck завантажить v0.2.0 і встановить її системним менеджером пакетів, який запитає пароль '
+    + 'адміністратора. Після цього всі сесії й тунелі буде закрито, а sshdeck перезапуститься.',
 };
 const IDS = ['about-update-check', 'about-update-status', 'about-update-install', 'about-update-open'];
 
@@ -185,7 +189,7 @@ test.describe('a copy that can replace itself', () => {
   });
 });
 
-test.describe('a copy installed from a package', () => {
+test.describe('a copy that cannot update itself', () => {
   test.use({ update: 'manual:0.2.0' });
 
   test('says so and opens the release page', async ({ page, app }) => {
@@ -221,6 +225,87 @@ test.describe('a copy installed from a package', () => {
     await expect(status(page)).toContainText(UK.available);
     await expect(status(page)).toContainText(UK.manual);
     await expect(id(page, 'about-update-open')).toHaveText(UK.open);
+  });
+});
+
+// Asks, confirms and leaves the answer of the install to the caller.
+async function install(page) {
+  await check(page);
+  await id(page, 'about-update-install').click();
+  await confirm(page);
+}
+
+test.describe('a copy installed from a package', () => {
+  test.use({ update: 'package:0.2.0' });
+
+  test('offers the install and the release page', async ({ page, app }) => {
+    await openSettings(page, 'about');
+    await check(page);
+    await expect(status(page)).toHaveText(EN.available);
+    await expect(id(page, 'about-update-install')).toHaveText(EN.install);
+    await expect(id(page, 'about-update-open')).toHaveText(EN.open);
+    await id(page, 'about-update-open').click();
+    await expect.poll(() => opened(app)).toBe(`${RELEASES}\n`);
+  });
+
+  test('says that a password is asked for, then installs once', async ({ page, app }) => {
+    await openSettings(page, 'about');
+    const made = calls(page);
+    await check(page);
+    await id(page, 'about-update-install').click();
+    await expect(id(page, 'dlg-confirm')).toContainText(EN.confirmTextPackage);
+    const release = await held(page, 'InstallUpdate');
+    await confirm(page);
+    await expect(status(page)).toHaveText(EN.installing);
+    await expect(id(page, 'about-update-install')).toBeDisabled();
+    await expect(id(page, 'about-update-open')).toBeDisabled();
+    release();
+    await expect(status(page)).toHaveText(EN.restarting);
+    await expect.poll(() => opened(app)).toBe('update 0.2.0\n');
+    expect(count(made, 'InstallUpdate')).toBe(1);
+  });
+
+  test('uk: the confirmation', async ({ page, app }) => {
+    await speak(page, app, 'uk');
+    await openSettings(page, 'about');
+    await check(page);
+    await expect(id(page, 'about-update-open')).toHaveText(UK.open);
+    await id(page, 'about-update-install').click();
+    await expect(id(page, 'dlg-confirm')).toContainText(UK.confirmTextPackage);
+    await id(page, 'confirm-cancel').click();
+  });
+});
+
+test.describe('a dismissed password window', () => {
+  test.use({ update: 'dismiss:0.2.0' });
+
+  test('goes back to the offer without an error', async ({ page, app }) => {
+    await openSettings(page, 'about');
+    const made = calls(page);
+    await install(page);
+    await expect.poll(() => count(made, 'InstallUpdate')).toBe(1);
+    await expect(status(page)).toHaveText(EN.available);
+    await expect(id(page, 'about-update-install')).toBeEnabled();
+    await expect(id(page, 'about-update-open')).toBeEnabled();
+    await expect(id(page, 'about-update-check')).toBeEnabled();
+    await expect(id(page, 'toast')).toHaveCount(0);
+    expect(count(made, 'InstallUpdate')).toBe(1);
+    expect(await opened(app)).toBe('');
+  });
+});
+
+test.describe('a package manager that fails', () => {
+  test.use({ update: 'fail:0.2.0' });
+
+  test('is reported, and the release page stays reachable', async ({ page, app }) => {
+    await openSettings(page, 'about');
+    await install(page);
+    await expect(id(page, 'toast')).toBeVisible();
+    await expect(status(page)).toHaveText(EN.available);
+    await expect(id(page, 'about-update-install')).toBeEnabled();
+    expect(await opened(app)).toBe('');
+    await id(page, 'about-update-open').click();
+    await expect.poll(() => opened(app)).toBe(`${RELEASES}\n`);
   });
 });
 

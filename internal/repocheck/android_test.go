@@ -112,6 +112,13 @@ func TestGradle(t *testing.T) {
 		`minSdk\s*=?\s*35\b`, `targetSdk\s*=?\s*36\b`, `compileSdk\s*=?\s*36\b`,
 		`versionCode\s*=?\s*1\b`, `versionName\s*=?\s*['"]0\.1\.0['"]`,
 		`abiFilters\s*=?\s*['"]arm64-v8a['"]\s*(\n|$)`)
+	// a release is stamped through project properties, after the defaults of a
+	// local build, and the debug fallback of the signing stays
+	matches(t, "build.gradle", g,
+		`versionName\s*=\s*"0\.1\.0"\s*if\s*\(project\.hasProperty\('appVersionName'\)\)\s*\{\s*`+
+			`versionCode\s*=\s*project\.property\('appVersionCode'\)\s+as\s+Integer\s*`+
+			`versionName\s*=\s*project\.property\('appVersionName'\)\s*\}`,
+		`signingConfig\s*=\s*hasKeystore\s*\?\s*signingConfigs\.release\s*:\s*signingConfigs\.debug`)
 }
 
 func manifest(t *testing.T) node { return parseXML(t, mainDir+"AndroidManifest.xml") }

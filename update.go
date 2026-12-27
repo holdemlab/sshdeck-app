@@ -1,4 +1,4 @@
-//go:build !android && !server
+//go:build !server
 
 package main
 
@@ -11,8 +11,8 @@ import (
 	"github.com/holdemlab/sshdeck-app/internal/selfupdate"
 )
 
-// newUpdate is the updater of the desktop builds, and the function that binds it
-// to the running application. Platforms without a release asset have none.
+// newUpdate is the updater of the desktop and phone builds, and the function that
+// binds it to the running application. Platforms without a release asset have none.
 func newUpdate() (app.Updater, func(*application.App)) {
 	s, err := selfupdate.New(selfupdate.Options{Version: app.Version})
 	if err != nil {

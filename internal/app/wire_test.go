@@ -55,7 +55,7 @@ func TestJSONFieldNames(t *testing.T) {
 		"ExportResult":  {app.ExportResult{}, "name saved fetch keys externalKeys"},
 		"BackupFile":    {app.BackupFile{}, "name size"},
 		"BackupPreview": {app.BackupPreview{}, "created platform app folders sessions knownHosts keys missingKeys externalKeys"},
-		"UpdateInfo":    {app.UpdateInfo{}, "available version inPlace"},
+		"UpdateInfo":    {app.UpdateInfo{}, "available version inPlace package"},
 		"ImportResult":  {app.ImportResult{}, "sessions renamed knownHosts hostConflicts keys missingKeys jumpFromDevice"},
 	} {
 		raw, err := json.Marshal(c.v)
