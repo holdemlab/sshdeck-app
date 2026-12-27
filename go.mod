@@ -3,7 +3,7 @@ module github.com/holdemlab/sshdeck-app
 go 1.26.0
 
 require (
-	github.com/godbus/dbus/v5 v5.2.2
+	github.com/godbus/dbus/v5 v5.2.4
 	github.com/holdemlab/sshdeck-core v0.1.1
 	github.com/wailsapp/wails/v3 v3.2.0
 	golang.org/x/crypto v0.62.0
