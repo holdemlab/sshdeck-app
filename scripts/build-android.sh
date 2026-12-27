@@ -1,23 +1,38 @@
 #!/usr/bin/env bash
 # Builds the Android APK into bin/sshdeck.apk.
 #
-#   scripts/build-android.sh [--debug] [--install]
+#   [VERSION=X.Y.Z] scripts/build-android.sh [--debug] [--install]
 #
-# Exit code 3: the SDK, the NDK or a JDK is missing.
+# VERSION stamps a release: the app's version and the APK's versionName and
+# versionCode.
+# Exit code 2: wrong arguments or VERSION. Exit code 3: the SDK, the NDK or a JDK is missing.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
+
+usage() {
+  echo "usage: [VERSION=X.Y.Z] $0 [--debug] [--install]" >&2
+  exit 2
+}
 
 debug=0 install=0
 for arg in "$@"; do
   case $arg in
     --debug) debug=1 ;;
     --install) install=1 ;;
-    *)
-      echo "usage: $0 [--debug] [--install]" >&2
-      exit 2
-      ;;
+    *) usage ;;
   esac
 done
+
+stamp='' props=()
+if [[ -n ${VERSION:-} ]]; then
+  [[ $VERSION =~ ^([0-9]{1,9})\.([0-9]{1,9})\.([0-9]{1,9})$ ]] || usage
+  # decimal, whatever zeros lead
+  major=$((10#${BASH_REMATCH[1]})) minor=$((10#${BASH_REMATCH[2]})) patch=$((10#${BASH_REMATCH[3]}))
+  # versionCode must grow with the version and stay below Android's limit
+  ((major <= 2099 && minor <= 999 && patch <= 999)) || usage
+  stamp=" -X github.com/holdemlab/sshdeck-app/internal/app.Version=$VERSION"
+  props=("-PappVersionName=$VERSION" "-PappVersionCode=$((major * 1000000 + minor * 1000 + patch))")
+fi
 
 missing() {
   echo "missing $1"
@@ -53,10 +68,10 @@ if [[ $debug -eq 1 ]]; then
 fi
 
 CGO_ENABLED=1 GOOS=android GOARCH=arm64 CC="$cc" go build -buildmode=c-shared -tags "$tags" -trimpath -buildvcs=false \
-  -ldflags="-w -s" -o build/android/app/src/main/jniLibs/arm64-v8a/libwails.so .
+  -ldflags="-w -s$stamp" -o build/android/app/src/main/jniLibs/arm64-v8a/libwails.so .
 rm -f build/android/app/src/main/jniLibs/arm64-v8a/libwails.h
 
-(cd build/android && ./gradlew --quiet "$task")
+(cd build/android && ./gradlew --quiet "${props[@]}" "$task")
 mkdir -p bin
 cp "build/android/app/build/outputs/apk/$apk" bin/sshdeck.apk
 echo "built bin/sshdeck.apk"

@@ -88,6 +88,8 @@ jobs before it, and `version` computes the version that the packages carry.
 | `package-linux` | the portable archive, `.deb`, `.rpm` and the update payload |
 | `package-windows` | the portable archive, the installer and the update payload |
 | `package-macos` | the self-update tests on macOS, the app archive and the disk image |
+| `package-android` | the `android` lane; on a release, the APK stamped with the version, for `sign-android` |
+| `sign-android` | only for a release, after `checks`: signs that APK with the release key |
 | `release` | only on `master`, after all the others |
 
 The release is automatic. `release` runs `scripts/publish-release.sh`, which
@@ -99,6 +101,43 @@ A tag cannot be moved. If an upload fails, use "Re-run failed jobs" within 7
 days, while the built packages are still kept. "Re-run all jobs" does not help:
 it finds the tag, computes no new version and skips `release`, which leaves the
 release incomplete and the update check of installed copies failing.
+
+## Android signing key
+
+Every release APK is signed with one permanent key: Android installs an update only if it has the signature of the
+installed copy. The `sign-android` job reads it from five secrets of the environment `android-signing`:
+
+| Secret | Value |
+|---|---|
+| `ANDROID_KEYSTORE_BASE64` | the keystore file, base64 |
+| `ANDROID_KEYSTORE_PASSWORD` | the password of the keystore |
+| `ANDROID_KEY_ALIAS` | `sshdeck` |
+| `ANDROID_KEY_PASSWORD` | the password of the key; with PKCS12 it is the password of the keystore |
+| `ANDROID_CERT_SHA256` | the SHA-256 of the certificate, which the signed APK is checked against |
+
+In the repository on GitHub, open Settings, Environments, create `android-signing`, limit its deployment branches to
+`master`, and add the five as secrets of that environment, not as repository secrets: a workflow changed in a pull
+request then cannot read them.
+
+The owner of the repository creates the key, and nobody else handles it. Run the commands in a directory outside the
+repository:
+
+```sh
+keytool -genkeypair -v -keystore sshdeck-release.keystore -storetype PKCS12 \
+  -alias sshdeck -keyalg RSA -keysize 4096 -validity 10000
+keytool -list -v -keystore sshdeck-release.keystore -alias sshdeck | grep SHA256
+base64 -w0 sshdeck-release.keystore
+```
+
+The `grep` command prints the value of `ANDROID_CERT_SHA256` after `SHA256:`, and `base64` prints the value of
+`ANDROID_KEYSTORE_BASE64`.
+
+Keep an offline copy of the keystore and its password, and never commit it. If the key is lost, no update can go over
+the installed copies: every user has to export a backup, uninstall and install anew. Whoever gets a leaked key can
+sign updates that phones accept.
+
+Without `ANDROID_KEYSTORE_BASE64` a release goes out without the APK, and the job says so in a warning. With the
+keystore but a wrong or missing other secret the job fails, and nothing is released until it is fixed.
 
 ## License
 

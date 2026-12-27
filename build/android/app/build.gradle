@@ -16,6 +16,11 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "0.1.0"
+        // a release is stamped by scripts/build-android.sh
+        if (project.hasProperty('appVersionName')) {
+            versionCode = project.property('appVersionCode') as Integer
+            versionName = project.property('appVersionName')
+        }
 
         // Configure supported ABIs
         ndk {

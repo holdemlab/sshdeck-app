@@ -14,10 +14,17 @@ portable copy, which runs from wherever you put it, and an installable one.
 | Linux, x86-64 | `sshdeck-app_linux_amd64.tar.gz` | `sshdeck-app_linux_amd64.deb`, `sshdeck-app_linux_amd64.rpm` | the portable copy |
 | Windows, x86-64 | `sshdeck-app_windows_amd64.zip` | `sshdeck-app_windows_amd64_setup.exe` (per user, no administrator rights) | both |
 | macOS, Intel and Apple silicon | `sshdeck-app_darwin_universal.zip` | `sshdeck-app_darwin_universal.dmg` | a copy in a folder you may write to |
+| Android 15+, arm64 | | `sshdeck-app_android_arm64.apk` | no |
 
-A copy updates itself only where it may write: a `.deb` or `.rpm` install, or `/Applications` for a standard macOS
-user, gets the link to the release page instead. After a self-update on Windows, the list of installed apps keeps
-showing the old version until the next setup run.
+The `.deb` and `.rpm` installs update through the system's package manager, see [Updates](#updates). Any other copy
+updates itself only where it may write: `/Applications` for a standard macOS user, for example, gets the link to the
+release page instead. After a self-update on Windows, the list of installed apps keeps showing the old version until
+the next setup run.
+
+The APK is signed with the project's release key; a release built without that signing key has no APK. A copy you
+built yourself is signed with another key, so Android does not install the release over it. First export the
+encrypted backup (Settings, Security), then uninstall the old copy, which deletes its data, install the APK and
+import the backup.
 
 Requirements:
 
@@ -28,7 +35,7 @@ Requirements:
 The other files of a release, `update_linux_amd64` and `update_windows_amd64.exe`, are what the app downloads when it
 updates itself.
 
-The builds are not signed. On Windows, SmartScreen warns about the installer and the program: choose "More info",
+The APK is signed with the release key; the desktop files are not signed. On Windows, SmartScreen warns about the installer and the program: choose "More info",
 then "Run anyway". On macOS, Gatekeeper refuses the first start: right-click the app and choose Open, or run
 `xattr -dr com.apple.quarantine sshdeck.app`. On macOS 15 and newer, allow it under System Settings, Privacy and
 Security.
@@ -43,7 +50,12 @@ To check a download, take `SHA256SUMS` from the same release into the same folde
 
 In Settings, About, "Check for updates". Nothing is checked in the background, and the only requests go to GitHub:
 the release from api.github.com, then its files. Installing asks first: it ends every session and tunnel and
-restarts the app. A copy installed from a package opens the release page instead.
+restarts the app.
+
+A copy installed from the `.deb` or `.rpm` updates with the same button: it downloads the new package, the system
+asks for an administrator's password in its own window, and `apt-get` or `dnf` installs it. That needs `pkexec` with
+a polkit agent (the usual desktops have one) and `apt-get` or `dnf`; without them, open the release page and install
+the package by hand. On Android the button opens the release page.
 
 The app installs only a download that matches the release's `SHA256SUMS`. That checksum is not a signature: it
 protects against a damaged or swapped download, not against a compromised GitHub account.
@@ -115,7 +127,7 @@ texts are in `frontend/public/fonts/*-OFL.txt` and inside the app under `/fonts/
 
 Touch selection and copy on a phone, duplicating and drag-and-drop in the tree,
 auto-reconnect, split panes, SFTP, saving tunnels added at run time,
-a confirmation when the app is quit while sessions are connected, signed and notarized builds, background update
+a confirmation when the app is quit while sessions are connected, signed and notarized desktop builds, background update
 checks, arm64 builds for Linux and Windows.
 
 ## Contributing and security

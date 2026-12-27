@@ -96,33 +96,44 @@ func offer(h *app.Handoff) func(string, []byte) string {
 	return nil
 }
 
-var fakeUpdateSpec = regexp.MustCompile(`^(self|manual):(\d+\.\d+\.\d+)?$`)
+var fakeUpdateSpec = regexp.MustCompile(`^(self|manual|package|dismiss|fail):(\d+\.\d+\.\d+)?$`)
 
 // fakeUpdate offers version and "installs" it by writing a line to
 // $SSHDECK_APP_OPEN_LOG.
 type fakeUpdate struct {
-	inPlace bool
+	mode    string
 	version string
 }
 
-func (u fakeUpdate) InPlace() bool { return u.inPlace }
+func (u fakeUpdate) InPlace() bool { return u.mode != "manual" }
+
+func (u fakeUpdate) Package() bool { return u.InPlace() && u.mode != "self" }
 
 func (u fakeUpdate) Check(context.Context) (string, error) { return u.version, nil }
 
-func (u fakeUpdate) Apply(context.Context) error {
-	if write := openURL(nil); write != nil {
-		return write("update " + u.version)
+func (u fakeUpdate) Apply(context.Context) (bool, error) {
+	switch u.mode {
+	case "dismiss":
+		return false, nil
+	case "fail":
+		return false, errors.New("the package manager failed")
 	}
-	return nil
+	if write := openURL(nil); write != nil {
+		if err := write("update " + u.version); err != nil {
+			return false, err
+		}
+	}
+	return true, nil
 }
 
-// newUpdate reads $SSHDECK_APP_UPDATE, "<self|manual>:<X.Y.Z or nothing>";
-// anything else is a build that cannot update itself.
+// newUpdate reads $SSHDECK_APP_UPDATE, "<mode>:<X.Y.Z or nothing>" with the mode
+// self, manual, package, dismiss or fail; anything else is a build that cannot
+// update itself.
 func newUpdate() (app.Updater, func(*application.App)) {
 	bind := func(*application.App) {}
 	spec := fakeUpdateSpec.FindStringSubmatch(os.Getenv("SSHDECK_APP_UPDATE"))
 	if spec == nil {
 		return nil, bind
 	}
-	return fakeUpdate{inPlace: spec[1] == "self", version: spec[2]}, bind
+	return fakeUpdate{mode: spec[1], version: spec[2]}, bind
 }

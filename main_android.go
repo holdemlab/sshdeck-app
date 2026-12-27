@@ -60,9 +60,6 @@ func registerLifecycle(a *application.App, svc *app.Service) {
 
 func importPath() string { return "" }
 
-// The store or whoever installed the APK updates it.
-func newUpdate() (app.Updater, func(*application.App)) { return nil, func(*application.App) {} }
-
 // pickFile asks for one file with the system picker, which hands over a copy in
 // the cache; the cleanup removes it.
 func pickFile(a *application.App) (string, func(), error) {

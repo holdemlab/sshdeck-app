@@ -5,6 +5,7 @@ package repocheck_test
 
 import (
 	"crypto/sha256"
+	"encoding/base64"
 	"fmt"
 	"go/parser"
 	"go/token"
@@ -35,12 +36,14 @@ type job struct {
 	If          string
 	Timeout     int `yaml:"timeout-minutes"`
 	Permissions any
+	Environment any
 	Outputs     map[string]string
 	Env         object
 	Steps       []step
 }
 
 type step struct {
+	If   string
 	Uses string
 	Run  string
 	Env  object
@@ -90,7 +93,7 @@ func (j job) using(action string) (step, bool) {
 	return step{}, false
 }
 
-const gate = "version static go web desktop e2e vuln windows package-linux package-windows package-macos"
+const gate = "version static go web desktop e2e vuln windows package-linux package-windows package-macos package-android"
 
 func TestCIWorkflow(t *testing.T) {
 	t.Parallel()
@@ -128,8 +131,9 @@ func TestCIWorkflow(t *testing.T) {
 		"web": {"ubuntu-24.04", ""}, "desktop": {"ubuntu-24.04", "web"}, "e2e": {"ubuntu-24.04", "web"},
 		"vuln": {"ubuntu-24.04", ""}, "windows": {"windows-latest", ""},
 		"package-linux": {"ubuntu-24.04", "version"}, "package-windows": {"ubuntu-24.04", "version"},
-		"package-macos": {"macos-latest", "version"},
-		"checks":        {"ubuntu-24.04", gate}, "release": {"ubuntu-24.04", "checks version"},
+		"package-macos": {"macos-latest", "version"}, "package-android": {"ubuntu-24.04", "version"},
+		"checks": {"ubuntu-24.04", gate}, "release": {"ubuntu-24.04", "checks sign-android version"},
+		"sign-android": {"ubuntu-24.04", "checks version"},
 	}
 	if got, want := sorted(slices.Collect(maps.Keys(w.Jobs))), sorted(slices.Collect(maps.Keys(jobs))); !slices.Equal(got, want) {
 		t.Fatalf("jobs = %v\nwant   %v", got, want)
@@ -169,7 +173,130 @@ func TestCIWorkflow(t *testing.T) {
 	if setups == 0 {
 		t.Error("no setup-go step")
 	}
-	lacks(t, "ci.yml", raw, "secrets.", "pull_request_target")
+	lacks(t, "ci.yml", raw, "pull_request_target")
+}
+
+// flat is an expression or a script on one line, without the ${{ }}.
+func flat(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	return strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(s, "${{"), "}}"))
+}
+
+var signingSecrets = map[string]string{
+	"KEYSTORE_BASE64":           "ANDROID_KEYSTORE_BASE64",
+	"ANDROID_KEYSTORE_PASSWORD": "ANDROID_KEYSTORE_PASSWORD",
+	"ANDROID_KEY_ALIAS":         "ANDROID_KEY_ALIAS",
+	"ANDROID_KEY_PASSWORD":      "ANDROID_KEY_PASSWORD",
+	"ANDROID_CERT_SHA256":       "ANDROID_CERT_SHA256",
+}
+
+// signingStep is the step of sign-android that holds the key.
+func signingStep(t *testing.T, w workflow) step {
+	t.Helper()
+	for _, s := range w.Jobs["sign-android"].Steps {
+		if strings.Contains(s.Run, "scripts/package.sh android") {
+			return s
+		}
+	}
+	t.Fatal("sign-android has no step that runs scripts/package.sh android")
+	return step{}
+}
+
+// The secrets reach one step of one job, which runs only for a release, in an
+// environment that only the main branch may use.
+func TestCISecrets(t *testing.T) {
+	t.Parallel()
+	raw, w := ci(t)
+	s := signingStep(t, w)
+	sign := w.Jobs["sign-android"]
+	if flat(sign.If) != flat(w.Jobs["release"].If) || sign.If == "" || s.If != "" {
+		t.Errorf("sign-android runs if %q (the step if %q), want the condition of release", sign.If, s.If)
+	}
+	for name, j := range w.Jobs {
+		want := "<nil>"
+		if name == "sign-android" {
+			want = "android-signing"
+		}
+		if got := fmt.Sprint(j.Environment); got != want {
+			t.Errorf("%s: environment %q, want %q", name, got, want)
+		}
+	}
+	if len(sign.Env) != 0 {
+		t.Errorf("sign-android has a job environment: %v", sign.Env)
+	}
+	want := map[string]string{"VERSION": "needs.version.outputs.version"}
+	for name, secret := range signingSecrets {
+		want[name] = "secrets." + secret
+	}
+	got := map[string]string{}
+	for name, v := range s.Env {
+		got[name] = flat(fmt.Sprint(v))
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("env of the signing step = %v\nwant %v", got, want)
+	}
+	if n := strings.Count(raw, "secrets."); n != len(signingSecrets) {
+		t.Errorf("ci.yml names secrets. %d times, want %d: only in the signing step", n, len(signingSecrets))
+	}
+	lacks(t, "ci.yml", raw, "secrets: inherit", "toJSON(secrets", "secrets[")
+}
+
+// The signing step, run as written: no key, no APK and a warning; with a key,
+// the keystore is private and gone afterwards, whatever happens.
+func TestCISigningStep(t *testing.T) {
+	t.Parallel()
+	_, w := ci(t)
+	script := signingStep(t, w).Run
+	const key = "the keystore bytes"
+	for name, c := range map[string]struct {
+		secret string
+		fail   string
+		exit   int
+		built  bool
+	}{
+		"no key":           {"", "0", 0, false},
+		"signed":           {base64.StdEncoding.EncodeToString([]byte(key)), "0", 0, true},
+		"packaging fails":  {base64.StdEncoding.EncodeToString([]byte(key)), "1", 1, true},
+		"a garbled secret": {"%%% not base64 %%%", "0", 1, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := newSandbox(t)
+			s.write("scripts/step.sh", "set -eo pipefail\n"+script) // as the runner's shell does
+			s.write("scripts/package.sh", `echo "package $* $ANDROID_KEYSTORE_FILE $(stat -c %a "$ANDROID_KEYSTORE_FILE")" >>"$FAKE_LOG"
+cat "$ANDROID_KEYSTORE_FILE" >"$FAKE_ROOT/seen"
+exit "$FAKE_FAIL"`)
+			temp := t.TempDir()
+			out, errs, code := s.run([]string{"KEYSTORE_BASE64=" + c.secret, "RUNNER_TEMP=" + temp, "FAKE_FAIL=" + c.fail},
+				"step.sh")
+			if (code == 0) != (c.exit == 0) {
+				t.Errorf("exit %d, want %d: %s%s", code, c.exit, out, errs)
+			}
+			calls := s.calls("package ")
+			if !c.built {
+				if len(calls) != 0 {
+					t.Errorf("packaged: %v", calls)
+				}
+			} else {
+				want := "package android " + filepath.Join(temp, "release.keystore") + " 600"
+				if !slices.Equal(calls, []string{want}) {
+					t.Errorf("calls = %v, want %q", calls, want)
+				}
+				if seen, err := os.ReadFile(filepath.Join(s.root, "seen")); err != nil || string(seen) != key {
+					t.Errorf("the keystore held %q (%v)", seen, err)
+				}
+			}
+			if c.secret == "" && !strings.Contains(out, "::warning title=No Android APK::") {
+				t.Errorf("no warning: %q", out)
+			}
+			if left, err := os.ReadDir(temp); err != nil || len(left) != 0 {
+				t.Errorf("left in RUNNER_TEMP: %v (%v)", left, err)
+			}
+			if c.secret != "" && strings.Contains(out+errs, c.secret) {
+				t.Error("the secret is in the output")
+			}
+		})
+	}
 }
 
 func TestCIJobsRunTheLanes(t *testing.T) {
@@ -189,12 +316,73 @@ func TestCIJobsRunTheLanes(t *testing.T) {
 		"package-windows": {"nsis", "bash scripts/install-wails3.sh", "bash scripts/package.sh windows"},
 		"package-macos": {"bash scripts/install-wails3.sh", "go test -count=1 ./internal/selfupdate/",
 			"bash scripts/package.sh darwin"},
+		"package-android": {`out="$(bash scripts/test.sh android)" || { echo "$out"; exit 1; }`,
+			`echo "$out" | grep -qx 'PASS android'`},
+		"sign-android": {"bash scripts/package.sh android"},
 	} {
 		contains(t, "ci.yml job "+name, w.Jobs[name].runs(), wanted...)
 	}
 	if r := w.Jobs["desktop"].runs(); strings.Index(r, "test.sh cross") > strings.Index(r, "test.sh native") {
 		t.Error("desktop runs cross before native")
 	}
+
+	droid := w.Jobs["package-android"]
+	for _, action := range []string{"actions/checkout", "actions/setup-go", "actions/setup-node"} {
+		if _, ok := droid.using(action); !ok {
+			t.Errorf("package-android does not use %s", action)
+		}
+	}
+	if droid.Timeout != 40 || droid.If != "" {
+		t.Errorf("package-android: timeout %d, if %q; it runs on every event", droid.Timeout, droid.If)
+	}
+	lane := 0
+	for _, s := range droid.Steps {
+		if !strings.Contains(s.Run, "test.sh android") {
+			continue
+		}
+		lane++
+		const version = "needs.version.outputs.release == 'true' && needs.version.outputs.version || ''"
+		if s.If != "" || len(s.Env) != 1 || flat(fmt.Sprint(s.Env["VERSION"])) != version {
+			t.Errorf("the android lane: if %q, env %v; want VERSION %q", s.If, s.Env, version)
+		}
+	}
+	if lane != 1 {
+		t.Errorf("the android lane runs %d times", lane)
+	}
+	lacks(t, "package-android", droid.runs(), "package.sh")
+
+	// the job with the key builds nothing: no dependency of the build sees it
+	sign := w.Jobs["sign-android"]
+	if sign.Timeout != 10 {
+		t.Errorf("sign-android: timeout %d, want 10", sign.Timeout)
+	}
+	var used []string
+	for _, s := range sign.Steps {
+		if name, _, ok := strings.Cut(s.Uses, "@"); ok {
+			used = append(used, name)
+		}
+	}
+	if want := []string{"actions/checkout", "actions/download-artifact", "actions/upload-artifact"}; !slices.Equal(used, want) {
+		t.Errorf("sign-android uses %v, want %v", used, want)
+	}
+	if regexp.MustCompile(`\b(npm|npx|go|gradlew?|build-android\.sh|test\.sh)\b`).MatchString(sign.runs()) {
+		t.Errorf("sign-android builds something: %s", sign.runs())
+	}
+
+	// the built packages are installed with the updater's own commands, and the
+	// package database then names the owner the updater looks for
+	linux := w.Jobs["package-linux"]
+	if linux.Timeout != 30 {
+		t.Errorf("package-linux: timeout %d, want 30", linux.Timeout)
+	}
+	runs := flat(linux.runs())
+	inOrder(t, "package-linux", runs, "dpkg-deb --contents",
+		`docker run --rm -e DEBIAN_FRONTEND=noninteractive -v "$PWD/dist:/dist:ro" ubuntu:24.04 sh -c ' apt-get update -q && `+
+			`/usr/bin/apt-get install --yes --no-remove -o DPkg::Lock::Timeout=60 /dist/sshdeck-app_linux_amd64.deb && `+
+			`test "$(/usr/bin/dpkg-query --search /usr/bin/sshdeck-app)" = "sshdeck-app: /usr/bin/sshdeck-app"'`,
+		`docker run --rm -v "$PWD/dist:/dist:ro" fedora:latest sh -c ' `+
+			`/usr/bin/dnf install --assumeyes /dist/sshdeck-app_linux_amd64.rpm && `+
+			`test "$(/usr/bin/rpm --query --file --queryformat "%{NAME}\n" /usr/bin/sshdeck-app)" = "sshdeck-app"'`)
 }
 
 func TestCIArtifacts(t *testing.T) {
@@ -220,6 +408,7 @@ func TestCIArtifacts(t *testing.T) {
 	}
 	for jobName, artifact := range map[string]string{
 		"package-linux": "dist-linux", "package-windows": "dist-windows", "package-macos": "dist-macos",
+		"sign-android": "dist-android",
 	} {
 		a := with(jobName, "actions/upload-artifact")
 		if a["name"] != artifact || path(a) != "dist" || fmt.Sprint(a["retention-days"]) != "7" {
@@ -233,6 +422,31 @@ func TestCIArtifacts(t *testing.T) {
 			t.Errorf("%s gets no VERSION from the version job", jobName)
 		}
 	}
+	// the debug-signed APK goes to the signing job under a name the release does
+	// not collect
+	const released = "needs.version.outputs.release == 'true'"
+	var uploads []step
+	for _, s := range w.Jobs["package-android"].Steps {
+		if strings.HasPrefix(s.Uses, "actions/upload-artifact@") {
+			uploads = append(uploads, s)
+		}
+	}
+	if len(uploads) != 1 {
+		t.Fatalf("package-android uploads %d times", len(uploads))
+	}
+	in := uploads[0].With
+	if flat(uploads[0].If) != released || in["name"] != "apk-to-sign" || path(in) != "bin/sshdeck.apk" ||
+		in["if-no-files-found"] != "error" || fmt.Sprint(in["retention-days"]) != "7" {
+		t.Errorf("package-android uploads if %q with %v", uploads[0].If, in)
+	}
+	if got := with("sign-android", "actions/download-artifact"); got["name"] != "apk-to-sign" || path(got) != "bin" {
+		t.Errorf("sign-android downloads %v", got)
+	}
+	// without a signing key there is no APK and nothing to upload
+	signed, _ := w.Jobs["sign-android"].using("actions/upload-artifact")
+	if flat(signed.If) != "hashFiles('dist/sshdeck-app_android_arm64.apk') != ''" || signed.With["if-no-files-found"] != "error" {
+		t.Errorf("sign-android uploads if %q with %v", signed.If, signed.With)
+	}
 	d := with("release", "actions/download-artifact")
 	if d["pattern"] != "dist-*" || d["merge-multiple"] != true || path(d) != "dist" {
 		t.Errorf("release downloads %v", d)
@@ -242,11 +456,6 @@ func TestCIArtifacts(t *testing.T) {
 func TestCIVersionGateAndRelease(t *testing.T) {
 	t.Parallel()
 	raw, w := ci(t)
-	flat := func(s string) string {
-		s = strings.Join(strings.Fields(s), " ")
-		return strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(s, "${{"), "}}"))
-	}
-
 	v := w.Jobs["version"]
 	if co, ok := v.using("actions/checkout"); !ok || fmt.Sprint(co.With["fetch-depth"]) != "0" {
 		t.Error("version needs all commits and tags")
@@ -442,16 +651,15 @@ func TestUpdateWiring(t *testing.T) {
 	lacks(t, "main.go", m, "const windowTitle", "internal/desktop")
 
 	raw := read(t, "update.go")
-	if !strings.HasPrefix(raw, "//go:build !android && !server\n") {
-		t.Error("update.go must be constrained to !android && !server")
+	if !strings.HasPrefix(raw, "//go:build !server\n") {
+		t.Error("update.go must be constrained to !server: the phone has an updater too")
 	}
 	contains(t, "update.go", code(raw), "func newUpdate() (app.Updater, func(*application.App))", "selfupdate.New(",
 		"app.Version", ".Bind(", ".Updater", "return nil,", "log.Printf")
 	lacks(t, "update.go", code(raw), "internal/desktop", "godbus")
-	for _, name := range []string{"main_android.go", "dialogs_server.go"} {
-		contains(t, name, code(read(t, name)), "func newUpdate() (app.Updater, func(*application.App))")
-	}
-	lacks(t, "main_android.go", code(read(t, "main_android.go")), "selfupdate")
+	contains(t, "dialogs_server.go", code(read(t, "dialogs_server.go")),
+		"func newUpdate() (app.Updater, func(*application.App))")
+	lacks(t, "main_android.go", read(t, "main_android.go"), "selfupdate", "newUpdate")
 
 	// on Windows and macOS closing always hides to the tray
 	matches(t, "desktop.go", code(read(t, "desktop.go")),
@@ -495,6 +703,18 @@ func TestSelfUpdateConfiguration(t *testing.T) {
 	s := code(read(t, "internal/selfupdate/selfupdate.go"))
 	contains(t, "selfupdate.go", s, "updater.WindowNone", "http.DefaultTransport", "ResponseHeaderTimeout", ".Clone()")
 	lacks(t, "selfupdate.go", s, "CheckInterval", "PublicKey", "Token:", "Prerelease:", "CheckAndInstall")
+
+	// what runs as root: no PATH lookup, no shell, no sudo, and no password
+	// prompt on a terminal
+	root := code(read(t, "internal/selfupdate/package.go"))
+	system := code(read(t, "internal/selfupdate/system.go"))
+	contains(t, "package.go and system.go", root+system, "--disable-internal-agent", "syscall.Exec(", "exec.CommandContext(")
+	// only root can watch a run that outlives its context: that Run asks for it
+	// is pinned here, when it applies is tested with the function
+	contains(t, "system.go", system, "mustFinish(name, os.Geteuid())", "os.ErrProcessDone")
+	for name, src := range map[string]string{"selfupdate.go": s, "package.go": root, "system.go": system} {
+		lacks(t, name, src, "LookPath", "sudo", "/bin/sh", "bash")
+	}
 }
 
 func TestPageNamesTheDesktopPlatforms(t *testing.T) {
@@ -519,11 +739,18 @@ func TestReadmeInstallAndUpdates(t *testing.T) {
 	install := section("Install")
 	contains(t, "README.md, Install", install, "sshdeck-app_linux_amd64.tar.gz", "sshdeck-app_linux_amd64.deb",
 		"sshdeck-app_linux_amd64.rpm", "sshdeck-app_windows_amd64.zip", "sshdeck-app_windows_amd64_setup.exe",
-		"sshdeck-app_darwin_universal.zip", "sshdeck-app_darwin_universal.dmg", "2.39", "WebView2", "macOS 12")
+		"sshdeck-app_darwin_universal.zip", "sshdeck-app_darwin_universal.dmg", "2.39", "WebView2", "macOS 12",
+		"sshdeck-app_android_arm64.apk", "Android 15", "arm64", "signing key")
+	// a copy signed with another key has to go first, and its data is lost with it
+	lower := strings.ToLower(install)
+	inOrder(t, "README.md, Install", lower, "backup", "uninstall")
 	flat := strings.Join(strings.Fields(readme), " ")
 	contains(t, "README.md", flat, "SmartScreen", "xattr -dr com.apple.quarantine", "https://github.com/holdemlab/sshdeck-core")
 	lacks(t, "README.md", flat, "](../sshdeck-core")
-	contains(t, "README.md, Updates", section("Updates"), "Check for updates", "api.github.com", "SHA256SUMS", "signature")
+	updates := section("Updates")
+	contains(t, "README.md, Updates", updates, "Check for updates", "api.github.com", "SHA256SUMS", "signature",
+		".deb", ".rpm", "password", "pkexec", "polkit", "apt-get", "dnf", "release page", "Android")
+	lacks(t, "README.md, Updates", updates, "A copy installed from a package opens the release page instead.")
 }
 
 func TestContributingAndChangelog(t *testing.T) {
@@ -541,6 +768,32 @@ func TestContributingAndChangelog(t *testing.T) {
 	for _, scope := range []string{"app", "page", "desktop", "android", "update", "ci", "build"} {
 		contains(t, "CONTRIBUTING.md", c, "`"+scope+"`")
 	}
+	for _, secret := range signingSecrets {
+		contains(t, "CONTRIBUTING.md", c, secret)
+	}
+	contains(t, "CONTRIBUTING.md", c, "keytool -genkeypair", "-storetype PKCS12", "base64 -w0", "uninstall")
+	_, key, found := strings.Cut(c, "\n## Android signing key\n")
+	if !found {
+		t.Fatal("CONTRIBUTING.md has no section on the Android signing key")
+	}
+	key, _, _ = strings.Cut(key, "\n## ")
+	flatKey := strings.Join(strings.Fields(key), " ")
+	contains(t, "CONTRIBUTING.md, the signing key", flatKey, "`android-signing`", "Settings", "Environments", "`master`",
+		"outside the repository")
+	lacks(t, "CONTRIBUTING.md, the signing key", flatKey, "five repository secrets")
+	// an interactive zsh takes a comment after a command for arguments
+	blocks := regexp.MustCompile("(?s)```sh\n(.*?)```").FindAllStringSubmatch(key, -1)
+	if len(blocks) == 0 {
+		t.Error("no key commands")
+	}
+	for _, b := range blocks {
+		if strings.Contains(b[1], "#") {
+			t.Errorf("a comment inside the key commands:\n%s", b[1])
+		}
+	}
+	security := strings.Join(strings.Fields(read(t, "SECURITY.md")), " ")
+	lacks(t, "SECURITY.md", security, "releases are not signed")
+	matches(t, "SECURITY.md", security, `(?i)desktop[^.;]*\bnot signed\b`, `\bAPK\b`)
 	log := read(t, "CHANGELOG.md")
 	contains(t, "CHANGELOG.md", log, "## 0.1.0", "First public release", "Semantic Versioning", "CONTRIBUTING.md",
 		"https://github.com/holdemlab/sshdeck-app/releases")

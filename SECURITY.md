@@ -33,8 +33,9 @@ Especially interesting:
 - jump hosts and tunnels: connecting through or exposing something other than
   what was configured.
 
-By design, and not a vulnerability: releases are not signed, so an update is
-checked against the SHA-256 sums of its GitHub release only; with "Remember passwords" on, accepted
+By design, and not a vulnerability: the desktop files of a release are not
+signed (the Android APK is), so an update is checked against the SHA-256 sums of
+its GitHub release only; with "Remember passwords" on, accepted
 passwords stay in memory until the app ends; debug builds of the Android app
 log call payloads; and `scripts/dev-server.sh` serves the whole API on
 localhost without authentication, for development only.

@@ -105,7 +105,8 @@ function Update({ c }) {
 
   const install = async () => {
     const yes = await c.confirm({
-      title: t('update.confirmTitle'), text: t('update.confirmText', found.version), ok: t('update.install'), danger: true,
+      title: t('update.confirmTitle'),
+      text: t(found.package ? 'update.confirmTextPackage' : 'update.confirmText', found.version), ok: t('update.install'), danger: true,
     });
     if (!yes) return;
     setBusy('installing');
@@ -135,7 +136,7 @@ function Update({ c }) {
       ${found?.available && found.inPlace && html`
         <${Button} data-testid="about-update-install" busy=${busy === 'installing'} disabled=${busy !== ''}
           onClick=${install}>${t('update.install')}<//>`}
-      ${found?.available && !found.inPlace && html`
+      ${found?.available && (!found.inPlace || found.package) && html`
         <${Button} data-testid="about-update-open" disabled=${busy !== ''}
           onClick=${() => c.api.openRelease().catch(c.fail)}>${t('update.open')}<//>`}
     </div>

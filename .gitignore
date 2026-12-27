@@ -31,4 +31,8 @@ build/android/app/src/main/jniLibs/
 build/android/build/
 dist/
 *.syso
+# signing keys never belong in the repository
+*.keystore
+*.jks
+*.p12
 build/windows/nsis/MicrosoftEdgeWebview2Setup.exe

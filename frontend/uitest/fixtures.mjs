@@ -141,8 +141,10 @@ export const test = base.extend({
   // device that has no list.
   fonts: ['', { option: true }],
   // update: '<mode>:<version>' for the fake updater of the server build, mode
-  // 'self' or 'manual', an empty version meaning up to date; '' is a build that
-  // cannot update itself.
+  // 'self', 'manual', 'package' (installs through the package manager),
+  // 'dismiss' (the password window is closed) or 'fail' (the package manager
+  // fails), an empty version meaning up to date; '' is a build that cannot
+  // update itself.
   update: ['', { option: true }],
   app: async ({ seed, save, fonts, update }, use, testInfo) => {
     const app = await makeApp(seed, save, testInfo, fonts, update);

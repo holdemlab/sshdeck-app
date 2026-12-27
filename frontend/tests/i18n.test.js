@@ -47,13 +47,16 @@ test('fixed strings', () => {
     'update.checking': ['Checking…', 'Перевірка…'],
     'update.latest': ['This is the latest version.', 'Це найновіша версія.'],
     'update.available': ['Version v{0} is available.', 'Доступна версія v{0}.'],
-    'update.manual': ['This copy was installed from a package and cannot replace itself. Download the new version from the release page.',
-      'Цю копію встановлено з пакета, і вона не може замінити себе. Завантажте нову версію зі сторінки випуску.'],
+    'update.manual': ['This copy cannot update itself. Download the new version from the release page.',
+      'Ця копія не може оновити себе. Завантажте нову версію зі сторінки випуску.'],
     'update.open': ['Open the release page', 'Відкрити сторінку випуску'],
     'update.install': ['Install and restart', 'Встановити й перезапустити'],
     'update.confirmTitle': ['Install the update?', 'Встановити оновлення?'],
     'update.confirmText': ['sshdeck will download v{0}, close every session and tunnel, and restart.',
       'sshdeck завантажить v{0}, закриє всі сесії й тунелі та перезапуститься.'],
+    'update.confirmTextPackage': [
+      'sshdeck will download v{0} and install it with the system\'s package manager, which asks for an administrator\'s password. Then every session and tunnel is closed and sshdeck restarts.',
+      'sshdeck завантажить v{0} і встановить її системним менеджером пакетів, який запитає пароль адміністратора. Після цього всі сесії й тунелі буде закрито, а sshdeck перезапуститься.'],
     'update.installing': ['Downloading and installing…', 'Завантаження і встановлення…'],
     'update.restarting': ['Restarting…', 'Перезапуск…'],
   };

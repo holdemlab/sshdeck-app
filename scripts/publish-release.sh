@@ -3,7 +3,8 @@
 #
 #   scripts/publish-release.sh <version> <dir>
 #
-# The directory must hold all the assets; SHA256SUMS is written there. The tag
+# The directory must hold all the assets; only the Android APK may be absent, as
+# there is none without the signing key. SHA256SUMS is written there. The tag
 # and the release are made by scripts/auto-tag.sh, which must arrive at the same
 # version. A release that exists already only gets the upload again.
 # Env: GH_TOKEN (not needed with DRY_RUN=1), DRY_RUN=1 to publish nothing.
@@ -40,6 +41,13 @@ for asset in "${assets[@]}"; do
   [[ -f $dir/$asset ]] || missing+=("$asset")
 done
 ((${#missing[@]} == 0)) || fail "missing in $dir: ${missing[*]}"
+
+apk=sshdeck-app_android_arm64.apk
+if [[ -f $dir/$apk ]]; then
+  assets=("$apk" "${assets[@]}")
+else
+  echo "no Android APK in this release" >&2
+fi
 
 sum=(sha256sum)
 command -v sha256sum >/dev/null || sum=(shasum -a 256)

@@ -8,9 +8,12 @@ import (
 // Updater finds and installs a newer release. Implementations need not be safe
 // for concurrent use.
 type Updater interface {
-	InPlace() bool                                         // this copy can replace itself
+	InPlace() bool                                         // this copy can install an update itself
+	Package() bool                                         // it does so through the system's package manager, which asks for an administrator's password
 	Check(ctx context.Context) (version string, err error) // "" = up to date; else X.Y.Z without "v"
-	Apply(ctx context.Context) error                       // download, verify, install the release of the last Check, then restart
+	// Apply downloads, verifies and installs the release of the last Check, then
+	// restarts. false, nil: the password window was dismissed and nothing changed.
+	Apply(ctx context.Context) (installed bool, err error)
 }
 
 // UpdateInfo is the result of a check for a newer release.
@@ -18,6 +21,7 @@ type UpdateInfo struct {
 	Available bool   `json:"available"`
 	Version   string `json:"version"` // "" when not available
 	InPlace   bool   `json:"inPlace"`
+	Package   bool   `json:"package"`
 }
 
 // CheckUpdate looks for a newer release. Nothing calls it unasked.
@@ -31,7 +35,8 @@ func (s *Service) CheckUpdate() (UpdateInfo, error) {
 	if err != nil {
 		return UpdateInfo{}, wrap(CodeIO, err)
 	}
-	return UpdateInfo{Available: version != "", Version: version, InPlace: s.opts.Update.InPlace()}, nil
+	return UpdateInfo{Available: version != "", Version: version, InPlace: s.opts.Update.InPlace(),
+		Package: s.opts.Update.Package()}, nil
 }
 
 // InstallUpdate installs the latest release and restarts the app, which ends
@@ -52,8 +57,12 @@ func (s *Service) InstallUpdate() error {
 	if version == "" {
 		return errf(CodeNotFound, "there is no newer version")
 	}
-	if err := s.opts.Update.Apply(ctx); err != nil {
+	installed, err := s.opts.Update.Apply(ctx)
+	if err != nil {
 		return wrap(CodeIO, err)
+	}
+	if !installed {
+		return errf(CodeCanceled, "the password window was dismissed") // the page shows no error
 	}
 	return nil
 }
