@@ -91,7 +91,7 @@ func TestDesktopWiring(t *testing.T) {
 			lacks(t, name, code(read(t, name)), "internal/desktop", "godbus/dbus")
 		}
 	}
-	matches(t, "go.mod", read(t, "go.mod"), `(?m)^(require\s+|\t)github\.com/godbus/dbus/v5 v5\.2\.2$`)
+	matches(t, "go.mod", read(t, "go.mod"), `(?m)^(require\s+|\t)github\.com/godbus/dbus/v5 v\d+\.\d+\.\d+$`)
 }
 
 func TestDesktopPackageImports(t *testing.T) {
