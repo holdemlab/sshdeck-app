@@ -38,11 +38,12 @@ func TestServicePackageImports(t *testing.T) {
 func TestGoMod(t *testing.T) {
 	t.Parallel()
 	mod := read(t, "go.mod")
+	// Wails goes together with its page runtime; Dependabot moves the others
 	matches(t, "go.mod", mod,
 		`(?m)^module github\.com/holdemlab/sshdeck-app$`, `(?m)^go 1\.26\.0$`,
-		`github\.com/holdemlab/sshdeck-core v0\.1\.1\b`, `github\.com/wailsapp/wails/v3 v3\.2\.0`,
-		`golang\.org/x/crypto v0\.62\.0`, `golang\.org/x/sys v0\.51\.0`, `golang\.org/x/term v0\.49\.0`,
-		`github\.com/godbus/dbus/v5 v5\.2\.2`, `gopkg\.in/yaml\.v3 v3\.0\.1`)
+		`github\.com/holdemlab/sshdeck-core v\d+\.\d+\.\d+`, `github\.com/wailsapp/wails/v3 v3\.2\.0`,
+		`golang\.org/x/crypto v\d+\.\d+\.\d+`, `golang\.org/x/sys v\d+\.\d+\.\d+`, `golang\.org/x/term v\d+\.\d+\.\d+`,
+		`github\.com/godbus/dbus/v5 v\d+\.\d+\.\d+`, `gopkg\.in/yaml\.v3 v\d+\.\d+\.\d+`)
 	// a clean checkout (CI, a contributor) has no sibling directory to replace with
 	if regexp.MustCompile(`(?m)^\s*replace\b`).MatchString(mod) {
 		t.Error("go.mod must not contain a replace directive")
