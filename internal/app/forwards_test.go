@@ -45,8 +45,9 @@ func one(t *testing.T, list []app.ForwardInfo) app.ForwardInfo {
 	return list[0]
 }
 
+// Not parallel: a process that another test starts at that moment keeps a port
+// that was just closed in use, and this test listens on such ports.
 func TestForwardLifecycle(t *testing.T) {
-	t.Parallel()
 	f := newFixture(t)
 	dest, local := echoListener(t), freePort(t)
 	spec := fmt.Sprintf("L %d:127.0.0.1:%d", local, dest)
@@ -153,8 +154,8 @@ func TestForwardEventReachesThePage(t *testing.T) {
 
 // 192.0.2.1 (TEST-NET-1) counts as public and can never be bound, so no test
 // opens a port to the network.
+// Not parallel, for the reason above TestForwardLifecycle.
 func TestPublicForwardsNeedConfirmation(t *testing.T) {
-	t.Parallel()
 	f := newFixture(t)
 	srv := newServer(t, nil)
 	specs := []string{

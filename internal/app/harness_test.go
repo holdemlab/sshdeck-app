@@ -1,7 +1,8 @@
 package app_test
 
 // Shared helpers. Tests run in parallel unless they set the process-wide
-// language or environment. Every wait is bounded and waits on a condition.
+// language or environment, or listen on a port that was just closed.
+// Every wait is bounded and waits on a condition.
 
 import (
 	"bytes"
@@ -11,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math/rand/v2"
 	"net"
 	"os"
 	"path/filepath"
@@ -237,13 +239,19 @@ func hostPort(t *testing.T, addr string) (string, int) {
 	return h, n
 }
 
-// freePort returns a port nothing listens on just now.
+// freePort returns a port nothing listens on just now. It is below those that a
+// system gives out by itself, which another test could get before it is used.
 func freePort(t *testing.T) int {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	check(t, err)
-	defer ln.Close()
-	return ln.Addr().(*net.TCPAddr).Port
+	for range 100 {
+		port := 20000 + rand.IntN(12000)
+		if ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port)); err == nil {
+			ln.Close()
+			return port
+		}
+	}
+	t.Fatal("no free port")
+	return 0
 }
 
 // feedShell prints what the test sends on feed; it ends when the client goes.
