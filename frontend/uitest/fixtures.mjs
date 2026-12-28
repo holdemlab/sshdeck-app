@@ -109,16 +109,26 @@ async function makeApp(seed, save, testInfo, fonts = '', update = '') {
     await mkdir(path.dirname(source), { recursive: true });
     await writeFile(source, sourceText);
   }
-  const app = await startApp(home, {
+  const env = {
     SSHDECK_APP_PICK_DIR: pickDir, SSHDECK_APP_SAVE_DIR: saveDir, SSHDECK_APP_OPEN_LOG: opened, ...(save === 'offer' ? { SSHDECK_APP_SAVE: 'offer' } : {}),
     ...(fonts ? { SSHDECK_APP_FONTS: fonts } : {}),
     ...(update ? { SSHDECK_APP_UPDATE: update } : {}),
-  });
-  const stop = async () => {
+  };
+  let app = await startApp(home, env);
+  const quit = async () => {
     app.child.kill('SIGTERM');
     const kill = setTimeout(() => app.child.kill('SIGKILL'), 3000);
     await app.exited;
     clearTimeout(kill);
+  };
+  // restart: the same data directory, a new process at a new address.
+  const restart = async () => {
+    await quit();
+    app = await startApp(home, env);
+    return app.url;
+  };
+  const stop = async () => {
+    await quit();
     if (testInfo.status !== testInfo.expectedStatus) await testInfo.attach('app.log', { body: app.log() });
     // No password on disk, nothing written outside the data directory.
     for (const file of await filesUnder(home)) {
@@ -128,7 +138,7 @@ async function makeApp(seed, save, testInfo, fonts = '', update = '') {
     }
     await rm(tmp, { recursive: true, force: true });
   };
-  return { url: app.url, home, data, pickDir, saveDir, opened, stop };
+  return { url: app.url, home, data, pickDir, saveDir, opened, restart, stop };
 }
 
 export const test = base.extend({

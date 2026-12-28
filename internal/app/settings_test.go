@@ -150,7 +150,7 @@ func TestSettingsFileOverridesDefaults(t *testing.T) {
 
 func TestBrokenSettingsFileIsKept(t *testing.T) {
 	t.Parallel()
-	for name, content := range map[string]string{"unparsable": "font_size: [", "invalid": "font_size: 99\n", "invalid font": "font_family: 'a;} body{'\n"} {
+	for name, content := range map[string]string{"unparsable": "font_size: [", "invalid": "font_size: 99\n", "invalid font": "font_family: 'a;} body{'\n", "invalid sidebar": "sidebar_width: 1\n"} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
@@ -320,4 +320,108 @@ func TestOpenLocalWithAChosenShell(t *testing.T) {
 	if r := must(f.svc.Reconnect(info.ID))(t); r.Route != "local: bash" {
 		t.Errorf("route after reconnect = %q", r.Route)
 	}
+}
+
+// Red if SetSidebar loses a field, writes a key under another name, touches
+// another setting or tells the program about a language.
+func TestSetSidebar(t *testing.T) {
+	var told []string // no Boot in between: only SaveSettings speaks
+	f := newFixture(t, func(o *app.Options) { o.OnLanguage = func(l string) { told = append(told, l) } })
+	want := app.DefaultSettings("linux")
+	if want.SidebarWidth != 0 || want.SidebarCollapsed || app.SidebarMinWidth != 200 || app.SidebarMaxWidth != 4096 {
+		t.Errorf("defaults %d %v, limits %d..%d", want.SidebarWidth, want.SidebarCollapsed, app.SidebarMinWidth, app.SidebarMaxWidth)
+	}
+	want.FontSize, want.Theme = 18, "latte"
+	must(f.svc.SaveSettings(want, "en"))(t)
+	spoken := len(told)
+
+	for _, c := range []struct {
+		width     int
+		collapsed bool
+	}{{200, true}, {4096, false}, {0, true}, {300, true}} {
+		want.SidebarWidth, want.SidebarCollapsed = c.width, c.collapsed
+		got := must(f.svc.SetSidebar(c.width, c.collapsed))(t)
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("SetSidebar(%d, %v) = %+v", c.width, c.collapsed, got)
+		}
+	}
+	if len(told) != spoken {
+		t.Errorf("SetSidebar called OnLanguage: %q", told)
+	}
+	wantMode(t, f.path("settings.yaml"), 0o600)
+	yaml := string(read(t, f.path("settings.yaml")))
+	for _, key := range []string{"sidebar_width: 300", "sidebar_collapsed: true", "font_size: 18", "theme: latte"} {
+		if !strings.Contains(yaml, key) {
+			t.Errorf("settings.yaml lacks %q:\n%s", key, yaml)
+		}
+	}
+
+	for _, bad := range []int{1, 199, 4097, -1} {
+		_, err := f.svc.SetSidebar(bad, false)
+		wantCode(t, err, app.CodeInvalid)
+		if err != nil && !strings.Contains(err.Error(), "sidebarWidth: must be 0 or between 200 and 4096") {
+			t.Errorf("width %d: %v", bad, err)
+		}
+		s := want
+		s.SidebarWidth = bad
+		_, err = f.svc.SaveSettings(s, "en")
+		wantCode(t, err, app.CodeInvalid)
+	}
+	if got := string(read(t, f.path("settings.yaml"))); got != yaml {
+		t.Errorf("a refused width changed settings.yaml:\n%s", got)
+	}
+
+	// the returned copy is the caller's own
+	got := must(f.svc.SetSidebar(300, true))(t)
+	got.Identities[0] = "changed"
+	b := must(f.svc.Boot("en"))(t)
+	if !reflect.DeepEqual(b.Settings, want) {
+		t.Errorf("Boot = %+v", b.Settings)
+	}
+	if again := must(newFixtureIn(t, f.dir).svc.Boot("en"))(t); !reflect.DeepEqual(again.Settings, want) || len(again.Warnings) != 0 {
+		t.Errorf("reloaded = %+v, warnings %v", again.Settings, again.Warnings)
+	}
+}
+
+func TestSetSidebarWriteFailure(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	check(t, os.MkdirAll(f.path("settings.yaml", "in-the-way"), 0o700))
+	_, err := f.svc.SetSidebar(300, true)
+	wantCode(t, err, app.CodeIO)
+	if b := must(f.svc.Boot("en"))(t); b.Settings.SidebarWidth != 0 || b.Settings.SidebarCollapsed {
+		t.Errorf("a failed write was adopted: %+v", b.Settings)
+	}
+}
+
+// A file and a backup from an earlier version have neither field; a backup
+// carries both, and may not bring a width out of range.
+func TestSidebarInOldFilesAndBackups(t *testing.T) {
+	t.Parallel()
+	old := newFixtureIn(t, dirWith(t, map[string]string{"settings.yaml": "font_size: 20\n"}))
+	b := must(old.svc.Boot("en"))(t)
+	if b.Settings.FontSize != 20 || b.Settings.SidebarWidth != 0 || b.Settings.SidebarCollapsed || len(b.Warnings) != 0 {
+		t.Errorf("old file: %+v, warnings %v", b.Settings, b.Warnings)
+	}
+
+	src := newDevice(t, freshDir(t))
+	must(src.svc.SetSidebar(420, true))(t)
+	dst := newDevice(t, freshDir(t))
+	dst.restore(src.export(false), "replace")
+	if s := must(dst.svc.Boot("en"))(t).Settings; s.SidebarWidth != 420 || !s.SidebarCollapsed {
+		t.Errorf("round trip: %d %v", s.SidebarWidth, s.SidebarCollapsed)
+	}
+
+	p := plainPayload(t)
+	delete(p.Settings, "sidebarWidth")
+	delete(p.Settings, "sidebarCollapsed")
+	dst.restore(sealed(t, p), "replace")
+	if s := must(dst.svc.Boot("en"))(t).Settings; s.SidebarWidth != 0 || s.SidebarCollapsed {
+		t.Errorf("old backup: %d %v", s.SidebarWidth, s.SidebarCollapsed)
+	}
+
+	p.Settings["sidebarWidth"] = 5000
+	check(t, dst.open(sealed(t, p)))
+	_, err := dst.svc.UnlockBackup(passphrase)
+	wantCode(t, err, app.CodeBackup)
 }

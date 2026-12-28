@@ -221,7 +221,8 @@ export function SettingsDialog({ c, state, dialog }) {
     setFailure('');
     setRefused(null);
     setBusy(true);
-    const { identities, ...rest } = form; // managed in the keys dialog
+    // the keys dialog and the session list save these themselves
+    const { identities, sidebarWidth, sidebarCollapsed, ...rest } = form;
     for (const n of NUMBERS) rest[n] = Number.isInteger(Number(rest[n])) && rest[n] !== '' ? Number(rest[n]) : -1;
     try {
       await c.saveSettings(rest);

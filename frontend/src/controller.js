@@ -21,6 +21,7 @@ export function createController(api, { win = window, doc = document } = {}) {
   // What only the views care about.
   const ui = createStore((s, change) => ({ ...s, ...change }), {
     layout: layoutOf(),
+    width: win.innerWidth,
     touch: coarse.matches,
     flavour: resolveTheme('auto', dark.matches),
     lang: String(navigator.language).toLowerCase().startsWith('uk') ? 'uk' : 'en',
@@ -436,6 +437,14 @@ export function createController(api, { win = window, doc = document } = {}) {
     report();
   }
 
+  // The saves run one after another: the last choice is the one that stays.
+  let sidebarSaved = Promise.resolve();
+  function setSidebar(width, collapsed) {
+    const { settings, language } = store.getState().boot;
+    dispatch({ type: 'settings', settings: { ...settings, sidebarWidth: width, sidebarCollapsed: collapsed }, language });
+    sidebarSaved = sidebarSaved.then(() => api.setSidebar(width, collapsed)).catch(fail);
+  }
+
   async function boot() {
     ui.dispatch({ bootError: '' });
     try {
@@ -465,7 +474,7 @@ export function createController(api, { win = window, doc = document } = {}) {
     appearance();
     dark.addEventListener('change', appearance);
     coarse.addEventListener('change', () => ui.dispatch({ touch: coarse.matches }));
-    win.addEventListener('resize', () => ui.dispatch({ layout: layoutOf() }));
+    win.addEventListener('resize', () => ui.dispatch({ layout: layoutOf(), width: win.innerWidth }));
     win.addEventListener('pageshow', resume);
     doc.addEventListener('visibilitychange', resume);
     setInterval(poll, POLL_MS);
@@ -477,7 +486,7 @@ export function createController(api, { win = window, doc = document } = {}) {
   return {
     api, store, ui, terminals, start, toast, fail, describe, confirm, confirmPublic,
     connect, openEntry, openLocal, activate, disconnect, reconnect, closeTab, answer, cancelPrompt,
-    pressKey, saveSettings, boot, toggleTunnels,
+    pressKey, saveSettings, setSidebar, boot, toggleTunnels,
     setTree: (tree) => dispatch({ type: 'tree', tree }),
     openDialog: (dialog) => {
       ui.dispatch({ menu: null, help: null });

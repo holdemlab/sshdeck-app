@@ -15,6 +15,10 @@
         "p": "The button at the end of a row opens its menu: edit or delete, and for a folder also add a session or a folder inside it. The search field above the list filters the sessions as you type."
       },
       {
+        "p": "The button at the top of the session list hides it; the button on the narrow strip that stays brings it back. Drag the right edge of the list to change its width, or focus the edge and use the arrow keys. The list can take up to 15% of the window, and is never forced below its usual width. Both are remembered.",
+        "on": "linux"
+      },
+      {
         "p": "On Linux, \"Local shell\" in the \"Add\" menu opens a terminal on this computer. \"Import from sshdeck\" copies the sessions of the terminal sshdeck. The menu and the welcome screen offer it only while your own list is still empty and the terminal sshdeck on this computer has sessions.",
         "on": "linux"
       },
@@ -152,6 +156,10 @@
       },
       {
         "p": "Кнопка в кінці рядка відкриває його меню: редагувати або видалити, а для теки ще й додати сесію чи теку всередину. Поле пошуку над списком відбирає сесії, поки ви друкуєте."
+      },
+      {
+        "p": "Кнопка вгорі списку сесій ховає його, а кнопка на вузькій смужці, що лишається, повертає. Щоб змінити ширину списку, перетягніть його правий край або наведіть на край фокус і скористайтеся стрілками. Список може займати до 15% ширини вікна, але вужчим за звичну ширину його ніщо не робить. Обидва параметри запам’ятовуються.",
+        "on": "linux"
       },
       {
         "p": "У Linux пункт «Локальна оболонка» в меню «Додати» відкриває термінал цього комп’ютера. Пункт «Імпортувати із sshdeck» копіює сесії термінального sshdeck. Меню й початковий екран пропонують його, лише доки ваш власний список ще порожній, а термінальний sshdeck на цьому комп’ютері має сесії.",

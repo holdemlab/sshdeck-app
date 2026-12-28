@@ -11,6 +11,7 @@ const PATHS = {
   key: 'M8 10a5 5 0 100 10 5 5 0 000-10zM11.5 11.5L20 3M16 7l3 3M13.5 9.5l2 2',
   settings: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5',
   menu: 'M4 6h16M4 12h16M4 18h16',
+  sidebar: 'M4 5h16v14H4zM9 5v14',
   more: 'M12 5.5h.01M12 12h.01M12 18.5h.01',
   close: 'M6 6l12 12M18 6L6 18',
   tunnel: 'M4 8h14M15 5l3 3-3 3M20 16H6M9 13l-3 3 3 3',

@@ -127,7 +127,8 @@ button:disabled { cursor: default; opacity: .5; }
 /* ---- sidebar and tree ---- */
 
 .sidebar {
-  width: 280px;
+  position: relative;
+  width: 280px; /* the desktop layout sets the chosen width on the element */
   flex: none;
   display: flex;
   flex-direction: column;
@@ -135,7 +136,14 @@ button:disabled { cursor: default; opacity: .5; }
   background: var(--mantle);
   border-right: 1px solid var(--surface0);
 }
-.sidebar-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 8px 6px 16px; }
+.sidebar.collapsed { width: 40px; }
+.sidebar-header { display: flex; align-items: center; gap: 4px; padding: 6px 8px 6px 16px; }
+.sidebar-header .brand { margin-right: auto; }
+.sidebar.collapsed .sidebar-header { padding: 6px 3px; }
+.sidebar.collapsed .icon-btn { width: 100%; }
+/* half over the terminal pane, to leave the scrollbar of the list free */
+.sidebar-resizer { position: absolute; z-index: 5; top: 0; bottom: 0; right: -3px; width: 6px; cursor: col-resize; touch-action: none; }
+.sidebar-resizer:hover, .sidebar-resizer:focus-visible, .sidebar-resizer:active { background: linear-gradient(to right, transparent 2px, var(--mauve) 2px 4px, transparent 4px); outline: none; }
 .brand { display: inline-flex; align-items: center; gap: 8px; font-weight: 700; font-size: 15px; white-space: nowrap; }
 .brand-mark { font-family: var(--mono-font); color: var(--mauve); }
 
@@ -169,7 +177,7 @@ button:disabled { cursor: default; opacity: .5; }
 .row-menu { width: 24px; height: 24px; opacity: 0; }
 .row:hover .row-menu, .row:focus-within .row-menu { opacity: 1; }
 
-.sidebar-footer { display: flex; gap: 4px; padding: 8px; border-top: 1px solid var(--surface0); }
+.sidebar-footer { display: flex; flex-wrap: wrap; gap: 4px; padding: 8px; border-top: 1px solid var(--surface0); }
 .nav-btn {
   flex: 1;
   display: inline-flex;

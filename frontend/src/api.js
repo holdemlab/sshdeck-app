@@ -4,7 +4,7 @@ export const SERVICE = 'github.com/holdemlab/sshdeck-app/internal/app.Service';
 export const EVENT = 'sshdeck:session';
 
 const METHODS = [
-  'Boot', 'SaveSettings', 'ForgetSecrets', 'SetStatusBar',
+  'Boot', 'SaveSettings', 'ForgetSecrets', 'SetStatusBar', 'SetSidebar',
   'Tree', 'SaveSession', 'DeleteSession', 'SaveFolder', 'DeleteFolder', 'SetCollapsed', 'ImportSessions',
   'Connect', 'OpenLocal', 'Sessions', 'Attach', 'Detach', 'DetachAll', 'Ack', 'Write', 'Resize', 'Answer',
   'CancelPrompt', 'Reconnect', 'Disconnect', 'CloseSession',

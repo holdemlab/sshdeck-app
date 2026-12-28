@@ -29,7 +29,17 @@ type Settings struct {
 	Identities        []string `yaml:"identities" json:"identities"`  // at most 32, each non-empty
 	Shell             string   `yaml:"shell" json:"shell"`            // the local shell: "auto" | "bash" | "zsh" | "sh"
 	FontFamily        string   `yaml:"font_family" json:"fontFamily"` // of the terminal; "" is the built-in list
+	// The session list of the desktop layout.
+	SidebarWidth     int  `yaml:"sidebar_width" json:"sidebarWidth"` // 0 = default
+	SidebarCollapsed bool `yaml:"sidebar_collapsed" json:"sidebarCollapsed"`
 }
+
+// The widths of the session list that can be stored, in pixels. The page
+// applies the limit of its window.
+const (
+	SidebarMinWidth = 200
+	SidebarMaxWidth = 4096
+)
 
 // SettingsState is the result of SaveSettings.
 type SettingsState struct {
@@ -93,6 +103,9 @@ func (s Settings) validated() (Settings, error) {
 		if r.value < r.lo || r.value > r.hi {
 			return s, invalidField(r.field, "must be between %d and %d", r.lo, r.hi)
 		}
+	}
+	if s.SidebarWidth != 0 && (s.SidebarWidth < SidebarMinWidth || s.SidebarWidth > SidebarMaxWidth) {
+		return s, invalidField("sidebarWidth", "must be 0 or between %d and %d", SidebarMinWidth, SidebarMaxWidth)
 	}
 	if len(s.Identities) > maxIdentities {
 		return s, invalidField("identities", "at most %d entries", maxIdentities)
@@ -201,6 +214,24 @@ func (s *Service) saveSettings(v Settings, locale string) (SettingsState, error)
 		s.secrets.Clear()
 	}
 	return SettingsState{Settings: v, Language: applyLanguage(v.Language, locale)}, nil
+}
+
+// SetSidebar stores the width and the collapsed state of the session list and
+// returns the settings. Nothing else changes.
+func (s *Service) SetSidebar(width int, collapsed bool) (Settings, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v := s.settings
+	v.SidebarWidth, v.SidebarCollapsed = width, collapsed
+	v, err := v.validated()
+	if err != nil {
+		return Settings{}, err
+	}
+	if err := s.storeSettings(v); err != nil {
+		return Settings{}, err
+	}
+	v.Identities = slices.Clone(v.Identities)
+	return v, nil
 }
 
 // ForgetSecrets drops the passwords and keys remembered in memory.
