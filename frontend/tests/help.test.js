@@ -60,8 +60,8 @@ test('only the guide has blocks for one platform, and both languages mark the sa
 test('helpBlocks leaves out what belongs to another platform', () => {
   for (const lang of ['en', 'uk']) {
     const all = help[lang].guide.blocks;
-    assert.equal(all.length, 41, lang);
-    for (const [platform, count] of [['linux', 34], ['android', 33], [undefined, 26], ['plan9', 26]]) {
+    assert.equal(all.length, 46, lang);
+    for (const [platform, count] of [['linux', 39], ['android', 33], [undefined, 26], ['plan9', 26]]) {
       const got = texts.helpBlocks(lang, 'guide', platform);
       const want = all.filter((b) => !b.on || b.on === platform);
       assert.equal(got.length, count, `${lang} ${platform}`);
@@ -75,6 +75,7 @@ test('helpBlocks leaves out what belongs to another platform', () => {
   assert.ok(headings('android').includes('Extra keys') && headings('android').includes('In the background'));
   assert.ok(!headings('android').includes('Tray icon'));
   assert.ok(headings('linux').includes('Tray icon') && !headings('linux').includes('Extra keys'));
+  assert.ok(headings('linux').includes('Terminal menu') && !headings('android').includes('Terminal menu'));
 });
 
 // The guide matches the app: it quotes nothing but what the interface says.

@@ -7,7 +7,7 @@ const METHODS = [
   'Boot', 'SaveSettings', 'ForgetSecrets', 'SetStatusBar', 'SetSidebar', 'SetFontSize',
   'Tree', 'SaveSession', 'DeleteSession', 'SaveFolder', 'DeleteFolder', 'SetCollapsed', 'ImportSessions',
   'Connect', 'OpenLocal', 'Sessions', 'Attach', 'Detach', 'DetachAll', 'Ack', 'Write', 'Resize', 'Answer',
-  'CancelPrompt', 'Reconnect', 'Disconnect', 'CloseSession',
+  'CancelPrompt', 'Reconnect', 'Disconnect', 'CloseSession', 'ClearOutput', 'SaveLog',
   'Forwards', 'AddForward', 'ToggleForward', 'RemoveForward',
   'Keys', 'GenerateKey', 'ImportKey', 'ImportKeyFile', 'DeleteKey', 'SetKeyDefault', 'InstallKey', 'UseKey',
   'KnownHosts', 'ForgetHost',

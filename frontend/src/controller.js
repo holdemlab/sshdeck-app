@@ -7,6 +7,8 @@ import { replayOf } from './stream.js';
 import { applyModifiers, createModifiers, keySequence, layoutSequence } from './keys.js';
 import { setLanguage, t } from './i18n.js';
 import { actionOf } from './hotkeys.js';
+import { openMenuAt } from './components/Menu.js';
+import { cutLength, logText } from './termtext.js';
 import { cssVars, loadFont, resolveTheme } from './theme.js';
 import { readClipboard, writeClipboard } from './clipboard.js';
 
@@ -19,6 +21,8 @@ const WHEEL_STEP_MS = 40;
 // at least that: WebKitGTK sends height^(2/3), 58 in the lowest window.
 const WHEEL_NOTCH_PX = 40;
 const WHEEL_PAUSE_MS = 200; // ends a gesture
+// the key with which xterm selects although a program uses the mouse
+const FORCE_KEY = /^Mac/.test(globalThis.navigator?.platform) ? 'altKey' : 'shiftKey';
 
 export function createController(api, { win = window, doc = document } = {}) {
   const store = createStore(reducer, initialState());
@@ -34,6 +38,7 @@ export function createController(api, { win = window, doc = document } = {}) {
     lang: String(navigator.language).toLowerCase().startsWith('uk') ? 'uk' : 'en',
     connecting: {}, // configId → true while a connect call runs
     menu: null,
+    find: null, // the tab whose history is searched
     confirm: null,
     help: null, // the open help topic
     tunnels: false,
@@ -130,6 +135,23 @@ export function createController(api, { win = window, doc = document } = {}) {
         return false;
       }
       return true;
+    },
+    onPointer(entry, e) {
+      if (e.type === 'pointerdown') entry.pointer = e.pointerType;
+      // The pointer of the click decides, not the device: a finger keeps the
+      // long press. WebKitGTK does not name it on the contextmenu event.
+      if (e.type === 'pointerdown' || (e.pointerType || entry.pointer) === 'touch') return;
+      if (e.type === 'mousedown' && e.button !== 2) return;
+      const { term } = entry;
+      // a program that uses the mouse keeps the plain right click
+      const ours = term.modes.mouseTrackingMode === 'none' || term.hasSelection() || e[FORCE_KEY];
+      if (e.type === 'contextmenu') {
+        e.preventDefault();
+        e.stopPropagation();
+        if (ours) openTerminalMenu(entry, { x: e.clientX, y: e.clientY });
+      } else if (ours) {
+        e.stopPropagation(); // neither reported nor taken as typing, which drops the selection
+      }
     },
     onWheel(e) {
       if (!e.ctrlKey || !store.getState().boot?.settings.wheelZoom) return;
@@ -352,14 +374,73 @@ export function createController(api, { win = window, doc = document } = {}) {
   // the program.
   const actions = {
     copy(entry) {
-      const text = entry.term.getSelection();
-      if (!text) return false;
-      writeClipboard(text).catch(fail);
+      if (!entry.term.getSelection()) return false;
+      copySelection(entry).catch(fail);
     },
     paste: (entry) => paste(entry.id),
     fontLarger: () => zoom(1),
     fontSmaller: () => zoom(-1),
+    find: (entry) => openFind(entry.id),
   };
+
+  // The selection goes once the text is in the clipboard.
+  async function copySelection(entry) {
+    const text = entry.term.getSelection();
+    await writeClipboard(text);
+    if (entry.term.getSelection() === text) entry.term.clearSelection();
+  }
+
+  async function cut(entry) {
+    const text = entry.term.getSelection();
+    const length = cutLength(entry.term);
+    if (!length) return;
+    await writeClipboard(text);
+    // output may have moved the cursor meanwhile
+    if (tab(entry.id)?.state !== 'connected' || entry.term.getSelection() !== text || cutLength(entry.term) !== length) return;
+    entry.term.clearSelection();
+    entry.input.push('\x7f'.repeat(length));
+    entry.term.scrollToBottom();
+  }
+
+  async function saveLog(entry) {
+    const name = await api.saveLog(entry.id, logText(entry.term.buffer));
+    toast('info', t('log.saved', name));
+  }
+
+  function openFind(id) {
+    ui.dispatch({ find: id });
+    doc.querySelector('[data-testid=find-input]')?.select(); // open already
+  }
+
+  function closeFind(id) {
+    ui.dispatch({ find: null });
+    terminals.get(id)?.term.focus();
+  }
+
+  function openTerminalMenu(entry, at) {
+    const { id, term } = entry;
+    const connected = tab(id)?.state === 'connected';
+    const item = (testid, label, icon, rest) => ({ id: testid, label: t(label), icon, ...rest });
+    openMenuAt({ ui }, at, [
+      item('ctx-copy', 'ctx.copy', 'copy',
+        { disabled: !term.hasSelection(), onSelect: () => copySelection(entry).catch(fail) }),
+      item('ctx-paste', 'ctx.paste', 'paste', { disabled: !connected, onSelect: () => paste(id) }),
+      item('ctx-cut', 'ctx.cut', 'cut',
+        { disabled: !connected || !cutLength(term), onSelect: () => cut(entry).catch(fail) }),
+      item('ctx-find', 'ctx.find', 'search', {
+        items: [item('ctx-find-history', 'ctx.findHistory', 'search', { onSelect: () => openFind(id) })],
+      }),
+      item('ctx-terminal', 'ctx.terminal', 'terminal', {
+        items: [
+          item('ctx-reset', 'ctx.reset', 'refresh', { onSelect: () => terminals.resetModes(id) }),
+          item('ctx-reset-clear', 'ctx.resetClear', 'trash', {
+            onSelect: () => terminals.clear(id, (offset) => api.clearOutput(id, offset).catch(fail)),
+          }),
+        ],
+      }),
+      item('ctx-save-log', 'ctx.saveLog', 'import', { onSelect: () => saveLog(entry).catch(fail) }),
+    ], () => term.focus());
+  }
 
   async function paste(id) {
     const entry = terminals.get(id);
@@ -547,7 +628,7 @@ export function createController(api, { win = window, doc = document } = {}) {
   return {
     api, store, ui, terminals, start, toast, fail, describe, confirm, confirmPublic,
     connect, openEntry, openLocal, activate, disconnect, reconnect, closeTab, answer, cancelPrompt,
-    pressKey, saveSettings, setSidebar, boot, toggleTunnels,
+    pressKey, saveSettings, setSidebar, boot, toggleTunnels, closeFind,
     setTree: (tree) => dispatch({ type: 'tree', tree }),
     openDialog: (dialog) => {
       ui.dispatch({ menu: null, help: null });

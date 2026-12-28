@@ -2,7 +2,7 @@
 // (hotkeys.go). A combination is the modifiers and the code of the physical
 // key, so it does not depend on the layout; '' is an unbound action.
 
-export const HOTKEY_ACTIONS = ['copy', 'paste', 'fontLarger', 'fontSmaller']; // display order
+export const HOTKEY_ACTIONS = ['copy', 'paste', 'fontLarger', 'fontSmaller', 'find']; // display order
 
 const MODIFIER = /^(Control|Shift|Alt|Meta)(Left|Right)$/;
 const SUPPORTED = /^(Key[A-Z]|Digit\d|F([1-9]|1\d|2[0-4])|Page(Up|Down)|Home|End|Insert|Delete|Arrow(Up|Down|Left|Right)|Minus|Equal|Bracket(Left|Right)|Backslash|Semicolon|Quote|Comma|Period|Slash|Backquote|Numpad(Add|Subtract))$/;

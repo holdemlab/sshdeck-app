@@ -84,7 +84,7 @@ func TestFrontendManifest(t *testing.T) {
 		got  map[string]string
 		want string
 	}{
-		"dependencies":    {p.Dependencies, "@wailsio/runtime @xterm/addon-fit @xterm/xterm htm preact"},
+		"dependencies":    {p.Dependencies, "@wailsio/runtime @xterm/addon-fit @xterm/addon-search @xterm/xterm htm preact"},
 		"devDependencies": {p.DevDependencies, "@playwright/test vite"},
 	} {
 		for _, w := range strings.Fields(deps.want) {

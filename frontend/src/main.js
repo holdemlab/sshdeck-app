@@ -14,7 +14,12 @@ const html = htm.bind(h);
 const api = createApi({ call: (...args) => Call.ByName(...args), on: (name, cb) => Events.On(name, cb) });
 const controller = createController(api);
 
-window.sshdeckDebug = { api, store: controller.store, bufferText: (id) => controller.terminals.text(id) };
+window.sshdeckDebug = {
+  api,
+  store: controller.store,
+  bufferText: (id) => controller.terminals.text(id),
+  terminal: (id) => controller.terminals.get(id)?.term,
+};
 window.sshdeckBack = () => closeTop(document.querySelector('.app')); // for Android
 render(html`<${App} c=${controller} />`, document.getElementById('app'));
 controller.start();

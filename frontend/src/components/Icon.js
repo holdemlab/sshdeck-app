@@ -26,6 +26,9 @@ const PATHS = {
   paste: 'M9 4h6v3H9zM8 5H5v15h14V5h-3',
   warning: 'M12 4l9 16H3zM12 10v4M12 17h.01',
   check: 'M5 12l5 5L20 7',
+  cut: 'M6 9a3 3 0 100-6 3 3 0 000 6zM6 21a3 3 0 100-6 3 3 0 000 6zM8.1 8.1L20 20M8.1 15.9L20 4',
+  up: 'M6 15l6-6 6 6',
+  down: 'M6 9l6 6 6-6',
 };
 
 export function Icon({ name, size = 18 }) {

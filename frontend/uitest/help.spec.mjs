@@ -159,7 +159,7 @@ test('the guide of a Linux build says what Linux has, in the language of the int
   await id(page, 'welcome-guide').click();
   for (const name of ['Sessions and folders', 'Tray icon']) await expect(heading(name)).toHaveCount(1);
   for (const name of ['Extra keys', 'In the background']) await expect(heading(name)).toHaveCount(0);
-  await expect(help(page).locator('h3')).toHaveCount(9);
+  await expect(help(page).locator('h3')).toHaveCount(10);
   await id(page, 'help-close').click();
 
   await openSettings(page);

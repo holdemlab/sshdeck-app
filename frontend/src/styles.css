@@ -262,6 +262,25 @@ button:disabled { cursor: default; opacity: .5; }
 .term-host .xterm { height: 100%; }
 .xterm .xterm-viewport { background-color: transparent !important; }
 
+/* above the marks of the matches (7) and the overlay of a closed session (8) */
+.find-bar {
+  position: absolute;
+  z-index: 9;
+  top: 6px;
+  right: 16px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  max-width: calc(100% - 24px);
+  padding: 4px;
+  border: 1px solid var(--surface1);
+  border-radius: 10px;
+  background: var(--mantle);
+  box-shadow: 0 8px 28px rgb(0 0 0 / .35);
+}
+.find-bar input { flex: 1; min-width: 0; width: 220px; }
+.find-count { min-width: 8ch; padding: 0 4px; color: var(--subtext0); font-size: 12px; text-align: center; white-space: nowrap; }
+
 .overlay {
   position: absolute;
   inset: 0;
@@ -515,6 +534,7 @@ input[type=radio] { flex: none; width: 16px; height: 16px; margin: 0; accent-col
 /* ---- menu and toasts ---- */
 
 .menu {
+  --default-contextmenu: hide;
   position: absolute;
   z-index: 60;
   display: flex;
@@ -538,7 +558,8 @@ input[type=radio] { flex: none; width: 16px; height: 16px; margin: 0; accent-col
   background: transparent;
   text-align: left;
 }
-.menu button:hover, .menu button:focus-visible { background: var(--surface0); outline: none; }
+.menu button span { flex: 1; }
+.menu button:not(:disabled):hover, .menu button:focus-visible { background: var(--surface0); outline: none; }
 .menu button.danger { color: var(--red); }
 
 .toasts {

@@ -82,6 +82,26 @@
         "on": "android"
       },
       {
+        "h": "Terminal menu",
+        "on": "linux"
+      },
+      {
+        "p": "A right click in the terminal opens its menu. \"Copy\" and \"Paste\" work with the clipboard. \"Cut\" works only on what you have typed: when the selection ends at the cursor on the command line, it is copied and deleted. Output of a program cannot be cut.",
+        "on": "linux"
+      },
+      {
+        "p": "\"Find\", \"Search in the terminal history\" (Ctrl+Shift+F) opens a search over the text the terminal keeps: Enter goes to the next match, Shift+Enter to the previous one, Esc closes it.",
+        "on": "linux"
+      },
+      {
+        "p": "\"Terminal\", \"Reset\" puts the terminal back in order after a program left it garbled; \"Reset and clear\" also removes the scrollback. Neither types anything into the shell. A full-screen program does not notice a reset: most redraw with Ctrl+L, in tmux detach and attach again. \"Save session to a log\" writes the text the terminal keeps to a file you choose, once.",
+        "on": "linux"
+      },
+      {
+        "p": "While a program such as tmux or vim uses the mouse, the right click goes to that program. Hold Shift to open the terminal menu instead.",
+        "on": "linux"
+      },
+      {
         "h": "Extra keys",
         "on": "android"
       },
@@ -223,6 +243,26 @@
       {
         "p": "На телефоні ці дії зібрано в меню «Інші дії», а кнопка «Показати сесії» відкриває список сесій.",
         "on": "android"
+      },
+      {
+        "h": "Меню термінала",
+        "on": "linux"
+      },
+      {
+        "p": "Клацання правою кнопкою в терміналі відкриває його меню. «Копіювати» і «Вставити» працюють із буфером обміну. «Вирізати» діє лише на те, що ви набрали: коли виділення закінчується на курсорі в командному рядку, воно копіюється і видаляється. Виведений програмою текст вирізати неможливо.",
+        "on": "linux"
+      },
+      {
+        "p": "«Знайти», «Пошук в історії термінала» (Ctrl+Shift+F) відкриває пошук у тексті, який зберігає термінал: Enter переходить до наступного збігу, Shift+Enter до попереднього, Esc закриває пошук.",
+        "on": "linux"
+      },
+      {
+        "p": "«Термінал», «Скинути» повертає термінал до ладу, якщо програма залишила його зіпсованим; «Скинути та очистити» ще й прибирає історію. Жоден пункт нічого не вводить в оболонку. Повноекранна програма не помічає скидання: більшість перемальовує екран після Ctrl+L, а в tmux від’єднайтеся від сеансу й приєднайтеся знову. «Зберегти сесію в лог» один раз записує текст, який зберігає термінал, у вибраний вами файл.",
+        "on": "linux"
+      },
+      {
+        "p": "Поки мишею користується програма на кшталт tmux чи vim, клацання правою кнопкою дістається їй. Щоб відкрити меню термінала, тримайте Shift.",
+        "on": "linux"
       },
       {
         "h": "Додаткові клавіші",

@@ -83,7 +83,7 @@ func TestExportedMethodSet(t *testing.T) {
 		Connect OpenLocal Sessions Attach Detach DetachAll Ack Write Resize Answer CancelPrompt Reconnect Disconnect CloseSession
 		Forwards AddForward ToggleForward RemoveForward
 		Keys GenerateKey ImportKey ImportKeyFile DeleteKey SetKeyDefault InstallKey UseKey KnownHosts ForgetHost SetStatusBar SetSidebar SetFontSize
-		ExportBackup OpenBackup UnlockBackup ImportBackup CloseBackup Fonts
+		ExportBackup OpenBackup UnlockBackup ImportBackup CloseBackup Fonts ClearOutput SaveLog
 		OpenProject CheckUpdate InstallUpdate OpenRelease
 		ServiceShutdown`)
 	typ := reflect.TypeOf(&app.Service{})

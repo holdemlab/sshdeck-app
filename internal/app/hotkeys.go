@@ -14,6 +14,7 @@ var hotkeyActions = []struct{ id, combo string }{
 	{"paste", "Ctrl+Shift+KeyV"},
 	{"fontLarger", "Ctrl+PageUp"},
 	{"fontSmaller", "Ctrl+PageDown"},
+	{"find", "Ctrl+Shift+KeyF"},
 }
 
 // combination is the modifiers in a fixed order and one KeyboardEvent.code.

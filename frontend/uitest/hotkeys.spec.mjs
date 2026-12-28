@@ -11,6 +11,7 @@ test.beforeEach(({}, info) => {
 
 const DEFAULTS = {
   copy: 'Ctrl+Shift+KeyC', paste: 'Ctrl+Shift+KeyV', fontLarger: 'Ctrl+PageUp', fontSmaller: 'Ctrl+PageDown',
+  find: 'Ctrl+Shift+KeyF',
 };
 const PAGE_UP = '1b5b353b357e'; // what xterm sends for Ctrl+PgUp
 
@@ -343,7 +344,7 @@ test('copy and paste work on their default keys with a Cyrillic layout', async (
 test('copy without a selection leaves the key to the program', async ({ page, app, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await preset(page, app.url, { hotkeys: { ...DEFAULTS, copy: 'Ctrl+KeyC' } });
-  const { received } = await session(page);
+  const { n, received } = await session(page);
   await page.keyboard.press('Control+c');
   await received('03');
   await keydown(page, { key: 'с', code: 'KeyC', ctrlKey: true }); // a Cyrillic layout
@@ -352,8 +353,10 @@ test('copy without a selection leaves the key to the program', async ({ page, ap
   await visible(page, 'terminal').locator('.xterm-screen').click({ clickCount: 3, position: { x: 10, y: 5 } });
   await page.keyboard.press('Control+c');
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain('ready');
-  await page.keyboard.type('.');
-  await received('03032e');
+  // and drops the selection, so the next press interrupts
+  await expect.poll(() => page.evaluate((i) => window.sshdeckDebug.terminal(i).hasSelection(), n)).toBe(false);
+  await page.keyboard.press('Control+c');
+  await received('030303');
 });
 
 for (const [lang, unset] of [['en', 'Not set'], ['uk', 'Не призначено']]) {

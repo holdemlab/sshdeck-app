@@ -6,6 +6,7 @@ import { messages } from '../src/i18n.js';
 
 const DEFAULTS = {
   copy: 'Ctrl+Shift+KeyC', paste: 'Ctrl+Shift+KeyV', fontLarger: 'Ctrl+PageUp', fontSmaller: 'Ctrl+PageDown',
+  find: 'Ctrl+Shift+KeyF',
 };
 
 const fkey = (n) => `F${n}`; // a function key by its number
@@ -16,7 +17,7 @@ const key = (code, mods = '', more = {}) => ({
 });
 
 test('the actions in the order they are shown', () => {
-  assert.deepEqual(HOTKEY_ACTIONS, ['copy', 'paste', 'fontLarger', 'fontSmaller']);
+  assert.deepEqual(HOTKEY_ACTIONS, ['copy', 'paste', 'fontLarger', 'fontSmaller', 'find']);
 });
 
 test('comboOf writes the modifiers in one order and takes the physical key', () => {
@@ -63,6 +64,7 @@ test('actionOf', () => {
   assert.equal(actionOf(DEFAULTS, key('KeyV', 'cs')), 'paste');
   assert.equal(actionOf(DEFAULTS, key('PageUp', 'c')), 'fontLarger');
   assert.equal(actionOf(DEFAULTS, key('PageDown', 'c')), 'fontSmaller');
+  assert.equal(actionOf(DEFAULTS, key('KeyF', 'cs', { key: 'а' })), 'find');
   for (const e of [key('KeyC', 'c'), key('KeyC', 'csa'), key('PageUp'), key('PageUp', 'cm'), key('ControlLeft', 'c'),
     key('KeyC', 'cs', { isComposing: true }), key('KeyC', 'cs', { getModifierState: (m) => m === 'AltGraph' })]) {
     assert.equal(actionOf(DEFAULTS, e), null, `${e.code} ${comboOf(e)}`);
@@ -91,6 +93,7 @@ test('the texts are the specified ones', () => {
     'hotkeys.paste': ['Paste', 'Вставити'],
     'hotkeys.fontLarger': ['Larger terminal font', 'Збільшити шрифт термінала'],
     'hotkeys.fontSmaller': ['Smaller terminal font', 'Зменшити шрифт термінала'],
+    'hotkeys.find': ['Search in the terminal history', 'Пошук в історії термінала'],
     'hotkeys.press': ['Press the new keys…', 'Натисніть нову комбінацію…'],
     'hotkeys.change': ['Change the hotkey for “{0}”, now {1}', 'Змінити гарячу клавішу для «{0}», зараз {1}'],
     'hotkeys.reset': ['Restore default settings', 'Повернути до типових налаштувань'],

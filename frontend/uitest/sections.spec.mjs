@@ -7,7 +7,7 @@ import { test, expect, id, load, connect, visible, tabs, isPhone, sidebar, openS
 
 const SECTIONS = {
   general: ['s-language', 's-theme', 's-font-size', 's-font', 's-scrollback'],
-  hotkeys: ['s-wheel-zoom', 'hotkey-copy', 'hotkey-paste', 'hotkey-fontLarger', 'hotkey-fontSmaller', 'hotkeys-reset'],
+  hotkeys: ['s-wheel-zoom', 'hotkey-copy', 'hotkey-paste', 'hotkey-fontLarger', 'hotkey-fontSmaller', 'hotkey-find', 'hotkeys-reset'],
   connection: ['s-timeout', 's-keepalive', 's-agent', 's-shell'],
   security: ['s-remember', 's-forget-secrets', 's-export', 's-import'],
   hosts: ['known-host-row', 'known-host-forget'],

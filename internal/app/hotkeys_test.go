@@ -12,7 +12,7 @@ import (
 
 var defaultHotkeys = map[string]string{
 	"copy": "Ctrl+Shift+KeyC", "paste": "Ctrl+Shift+KeyV",
-	"fontLarger": "Ctrl+PageUp", "fontSmaller": "Ctrl+PageDown",
+	"fontLarger": "Ctrl+PageUp", "fontSmaller": "Ctrl+PageDown", "find": "Ctrl+Shift+KeyF",
 }
 
 // functionKey is the letter the function keys start with, before their number.
@@ -103,6 +103,7 @@ func TestHotkeyRules(t *testing.T) {
 		{map[string]string{}, defaultHotkeys},
 		{map[string]string{"paste": "Alt+KeyV"}, hotkeysWith(map[string]string{"paste": "Alt+KeyV"})},
 		{map[string]string{"copy": "Ctrl+PageUp"}, hotkeysWith(map[string]string{"copy": "Ctrl+PageUp", "fontLarger": ""})},
+		{map[string]string{"copy": "Ctrl+Shift+KeyF"}, hotkeysWith(map[string]string{"copy": "Ctrl+Shift+KeyF", "find": ""})},
 		{hotkeysWith(map[string]string{"copy": "", "paste": ""}), hotkeysWith(map[string]string{"copy": "", "paste": ""})},
 	} {
 		state := must(save(c.saved))(t)
@@ -174,13 +175,14 @@ func TestBadHotkeysCostOnlyHotkeys(t *testing.T) {
 		want    map[string]string
 		warned  bool
 	}{
-		"unknown action":                  {map[string]string{"copy": "Alt+KeyC", "find": "Ctrl+Shift+KeyF"}, hotkeysWith(own), false},
-		"unknown action with a bad value": {map[string]string{"copy": "Alt+KeyC", "find": "nonsense"}, hotkeysWith(own), false},
+		"unknown action":                  {map[string]string{"copy": "Alt+KeyC", "search": "Ctrl+Shift+KeyF"}, hotkeysWith(own), false},
+		"unknown action with a bad value": {map[string]string{"copy": "Alt+KeyC", "search": "nonsense"}, hotkeysWith(own), false},
+		"find is taken":                   {map[string]string{"copy": "Ctrl+Shift+KeyF"}, hotkeysWith(map[string]string{"copy": "Ctrl+Shift+KeyF", "find": ""}), false},
 		"taken default":                   {map[string]string{"copy": "Ctrl+PageDown"}, hotkeysWith(map[string]string{"copy": "Ctrl+PageDown", "fontSmaller": ""}), false},
 		"bad format":                      {map[string]string{"copy": "Alt+KeyC", "paste": "Ctrl+Enter"}, defaultHotkeys, true},
 		"no modifier":                     {map[string]string{"copy": "Alt+KeyC", "paste": "KeyV"}, defaultHotkeys, true},
 		"used twice":                      {map[string]string{"copy": "Alt+KeyC", "paste": "Alt+KeyC"}, defaultHotkeys, true},
-		"unknown and bad":                 {map[string]string{"find": "Ctrl+KeyF", "copy": "KeyC"}, defaultHotkeys, true},
+		"unknown and bad":                 {map[string]string{"search": "Ctrl+KeyF", "copy": "KeyC"}, defaultHotkeys, true},
 	} {
 		want := app.DefaultSettings("linux")
 		want.FontSize, want.Theme, want.RememberPasswords, want.WheelZoom = 20, "latte", false, false

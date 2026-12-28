@@ -2,6 +2,7 @@
 // and size. An xterm lives as long as its tab, not as long as a view.
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
+import { SearchAddon } from '@xterm/addon-search';
 import { createStream, cutAt } from './stream.js';
 import { isReport } from './keys.js';
 import { createLatest, createWriteQueue } from './queue.js';
@@ -14,7 +15,7 @@ import { FONT, fontStack, xtermTheme } from './theme.js';
 const NEW_CONNECTION = '\x18\x1b[?1047l\x1b[!p\x1b[?9l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1004l\x1b[?1006l\x1b[?1016l'
   + '\x1b[?2004l\x1b[?1l\x1b>';
 
-export function createTerminals({ api, onInput, onKey, onWheel, onError }) {
+export function createTerminals({ api, onInput, onKey, onPointer, onWheel, onError }) {
   const entries = new Map();
   let options = { fontSize: 14, fontFamily: FONT, scrollback: 5000, theme: xtermTheme('mocha') };
 
@@ -24,6 +25,7 @@ export function createTerminals({ api, onInput, onKey, onWheel, onError }) {
     const term = new Terminal({
       ...options,
       cursorBlink: true,
+      allowProposedApi: true, // the decorations of the search
       // Links printed by a server must not open anything.
       linkHandler: { activate() {} },
     });
@@ -53,11 +55,22 @@ export function createTerminals({ api, onInput, onKey, onWheel, onError }) {
     });
     term.attachCustomKeyEventHandler((e) => onKey(entry, e));
     touchScroll(entry);
+    // before xterm, which would report the click to the program
+    for (const type of ['pointerdown', 'mousedown', 'contextmenu']) el.addEventListener(type, (e) => onPointer(entry, e), true);
     // before xterm, which would scroll
     el.addEventListener('wheel', onWheel, { capture: true, passive: false });
     new ResizeObserver(() => requestAnimationFrame(() => refit(entry))).observe(el);
     entries.set(id, entry);
     return entry;
+  }
+
+  // resetModes is what a new connection resets, but for bracketed paste, which
+  // the program at the prompt still expects.
+  function resetModes(entry, done) {
+    const { term } = entry;
+    term.write('', () => { // the mode is read after the output already queued
+      term.write(NEW_CONNECTION + (term.modes.bracketedPasteMode ? '\x1b[?2004h' : ''), done);
+    });
   }
 
   function refit(entry) {
@@ -111,6 +124,41 @@ export function createTerminals({ api, onInput, onKey, onWheel, onError }) {
     // newConnection clears the modes of the old one, before its output.
     newConnection(id) {
       entries.get(id)?.term.write(NEW_CONNECTION);
+    },
+
+    resetModes(id) {
+      const entry = entries.get(id);
+      if (entry) resetModes(entry);
+    },
+
+    // clear resets the modes and drops the scrollback, after what is queued, and
+    // tells how much of the output is gone.
+    clear(id, done) {
+      const entry = entries.get(id);
+      if (!entry) return;
+      resetModes(entry, () => {
+        entry.term.clear();
+        done(entry.rendered);
+      });
+    },
+
+    // search is the search of the history; onResults hears of the matches.
+    search(id, onResults) {
+      const entry = entries.get(id);
+      if (!entry.search) {
+        entry.search = new SearchAddon();
+        entry.term.loadAddon(entry.search);
+        entry.search.onDidChangeResults(onResults);
+      }
+      return entry.search;
+    },
+
+    // endSearch drops the highlights and ends the following of output, which
+    // would select a match again. Only disposing cancels a pending one.
+    endSearch(id) {
+      const entry = entries.get(id);
+      entry?.search?.dispose();
+      if (entry) entry.search = null;
     },
 
     // reset in the order of the writes already queued.

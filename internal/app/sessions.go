@@ -44,6 +44,7 @@ type meta struct {
 	color    string
 	att      *attachment // nil while detached
 	connFrom uint64      // output offset at the last Reconnect
+	cleared  uint64      // output below this is not replayed
 }
 
 func (m *meta) retire() {
@@ -269,6 +270,23 @@ func (s *Service) reconnect(id session.ID, update *session.Spec, color, configID
 			m.color, m.name = color, path.Base(configID)
 		}
 	}
+	return nil
+}
+
+// ClearOutput forgets the output of a session below offset for pages that
+// attach later. It never moves back and never beyond the output produced.
+func (s *Service) ClearOutput(id, offset uint64) error {
+	s.sessMu.Lock()
+	defer s.sessMu.Unlock()
+	m := s.meta[session.ID(id)]
+	if m == nil {
+		return errNoSession()
+	}
+	i, err := s.mgr.Info(session.ID(id))
+	if err != nil {
+		return coreError(err, CodeInternal)
+	}
+	m.cleared = max(m.cleared, min(offset, i.Offset))
 	return nil
 }
 

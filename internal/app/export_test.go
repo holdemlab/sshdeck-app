@@ -5,3 +5,7 @@ package app
 var CreateFile = createFile
 
 var ParseFonts = parseFonts
+
+// LogName builds the file name of a saved log. A session name with a slash or
+// an empty one cannot be saved through the public API.
+var LogName = logName
