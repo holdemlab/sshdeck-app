@@ -5,9 +5,9 @@ export function initialState() {
 }
 
 function tabOf(info) {
-  const { id, kind, name, configId, color, state, reason, route, prompt } = info;
+  const { id, kind, name, configId, color, state, reason, route, prompt, parent } = info;
   return {
-    id, kind, name, configId, color, state, reason, route, prompt: prompt ?? null, lines: [], needsInput: false,
+    id, kind, name, configId, color, state, reason, route, parent, prompt: prompt ?? null, lines: [], needsInput: false,
     wasConnected: hasConnected(info),
   };
 }

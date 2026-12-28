@@ -12,7 +12,8 @@ export const errorTitle = (tab) => t(tab.wasConnected ? 'state.failed' : 'state.
 
 // The actions of the active session: buttons on the desktop, a menu on a phone.
 function actions(c, tab, ui) {
-  if (!tab || tab.state === 'gone') return [];
+  // an editor is no connection of its own
+  if (!tab || tab.state === 'gone' || tab.kind === 'editor') return [];
   const ssh = tab.kind !== 'local';
   const live = tab.state === 'connected' || tab.state === 'connecting';
   return [

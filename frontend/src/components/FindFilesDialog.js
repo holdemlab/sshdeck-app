@@ -1,5 +1,6 @@
 // The search for files on the machine of a tab.
-import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { fitRows } from '../clipboard.js';
 import { t } from '../i18n.js';
 import { Text, useForm } from './fields.js';
 import { html } from './html.js';
@@ -28,6 +29,8 @@ export function FindFilesDialog({ c, dialog }) {
   const results = useRef(null);
   const latest = useRef(null);
   latest.current = { form, found };
+  // the row whose file was opened last: the focus comes back to it
+  const opened = useRef(saved?.tabId === id ? saved.row : undefined);
   const stop = () => c.api.cancelFindFiles(id).catch(c.fail);
   // closing the window ends its search and keeps what it shows for the next
   // time; a layout effect, so that the body can still be measured
@@ -36,7 +39,7 @@ export function FindFilesDialog({ c, dialog }) {
     if (saved?.tabId === id) body.scrollTop = saved.scroll;
     return () => {
       if (running.current) stop();
-      c.ui.dispatch({ fileSearch: { tabId: id, ...latest.current, scroll: body.scrollTop } });
+      c.ui.dispatch({ fileSearch: { tabId: id, ...latest.current, row: opened.current, scroll: body.scrollTop } });
     };
   }, []);
   // While a search runs, Find is disabled and Stop has its focus; afterwards a
@@ -62,6 +65,7 @@ export function FindFilesDialog({ c, dialog }) {
     setBusy(true);
     setFound(null);
     setError(null);
+    opened.current = undefined;
     const { ignoreOn, ...query } = form;
     try {
       setFound(await c.api.findFiles(id, { ...query, ignore: ignoreOn ? query.ignore : '' }));
@@ -74,6 +78,28 @@ export function FindFilesDialog({ c, dialog }) {
     }
   };
 
+  // closing the window meanwhile stops this as it stops a search
+  const open = async (hit, row) => {
+    if (running.current) return;
+    running.current = true;
+    opened.current = row;
+    setError(null);
+    try {
+      await c.openEditor(id, hit);
+    } catch (err) {
+      opened.current = undefined;
+      if (err.code !== 'E_CANCELED') setError(err);
+    } finally {
+      running.current = false;
+    }
+  };
+  const rowKey = (e, hit, row) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    e.preventDefault();
+    open(hit, row);
+  };
+  const shown = useMemo(() => (found ? fitRows(found.hits) : []), [found]);
+
   // a refusal of a value starts with the name of its field
   const refused = (field) => (error?.code === 'E_INVALID' && error.message.startsWith(`${field}: `)
     ? { 'aria-invalid': 'true' } : {});
@@ -85,7 +111,7 @@ export function FindFilesDialog({ c, dialog }) {
   const noName = !form.name.trim();
   const noContent = !form.content;
   const lines = busy ? [t('files.searching')] : found ? [
-    found.truncated ? t('files.truncated', found.hits.length)
+    found.truncated || shown.length < found.hits.length ? t('files.truncated', shown.length)
       : found.hits.length ? t('files.found', found.hits.length) : t('files.none'),
     found.timedOut && t('files.timedOut', TIMEOUT_SECONDS),
     found.partial && t('files.partial'),
@@ -122,7 +148,7 @@ export function FindFilesDialog({ c, dialog }) {
         <div class="columns find-columns">
           <div class="find-group" role="group" aria-label=${t('files.nameGroup')} data-testid="ff-name-group">
             <${Text} name="ff-name" label=${t('files.name')} bind=${() => bind('name')} data-testid="ff-name"
-              data-autofocus=${c.ui.getState().touch ? undefined : true} ...${refused('name')} />
+              data-autofocus=${c.ui.getState().touch || opened.current !== undefined ? undefined : true} ...${refused('name')} />
             ${check('ff-recursive', 'recursive', 'files.recursive')}
             ${check('ff-follow', 'followLinks', 'files.followLinks')}
             ${check('ff-pattern', 'pattern', 'files.pattern', noName)}
@@ -144,7 +170,10 @@ export function FindFilesDialog({ c, dialog }) {
       ${(busy || found) && html`<section data-testid="ff-found" ref=${results}>
         <div role="status" data-testid="ff-status">${lines.map((line) => html`<p key=${line}>${line}</p>`)}</div>
         <ul class="ff-results" data-testid="ff-results">
-          ${found?.hits.map((hit, i) => html`<li key=${i} data-testid="ff-row">${hit.line ? `${hit.path}:${hit.line}: ${hit.text}` : hit.path}</li>`)}
+          ${shown.map((text, i) => html`<li key=${i} data-testid="ff-row"><span class="ff-hit" role="link" tabindex="0"
+            title=${t('files.open')} data-autofocus=${i === opened.current ? true : undefined}
+            onClick=${() => window.getSelection().isCollapsed && open(found.hits[i], i)}
+            onKeyDown=${(e) => rowKey(e, found.hits[i], i)}>${text}</span></li>`)}
         </ul>
       </section>`}
     <//>

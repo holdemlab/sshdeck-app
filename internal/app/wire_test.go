@@ -18,7 +18,7 @@ func TestWireFormatGolden(t *testing.T) {
 		want string
 	}{
 		"info": {app.SessionInfo{ID: 3, Kind: "shell", Name: "web-01", ConfigID: "prod/web-01", State: "connecting", Route: "demo@127.0.0.1", Cols: 80, Rows: 24, Att: 7},
-			`{"id":3,"kind":"shell","name":"web-01","configId":"prod/web-01","state":"connecting","reason":"","route":"demo@127.0.0.1","cols":80,"rows":24,"offset":0,"connFrom":0,"att":7,"color":"","prompt":null}`},
+			`{"id":3,"kind":"shell","name":"web-01","configId":"prod/web-01","state":"connecting","reason":"","route":"demo@127.0.0.1","cols":80,"rows":24,"offset":0,"connFrom":0,"att":7,"color":"","prompt":null,"parent":0}`},
 		"output": {app.SessionEvent{ID: 3, Att: 7, Kind: "output", Offset: 1024, Data: "aGk="},
 			`{"id":3,"att":7,"kind":"output","offset":1024,"data":"aGk="}`},
 		"prompt": {app.SessionEvent{ID: 3, Att: 7, Kind: "prompt", Prompt: &app.Prompt{ID: 5, Text: "demo@127.0.0.1's password: ", Kind: "secret"}},
@@ -38,7 +38,7 @@ func TestJSONFieldNames(t *testing.T) {
 		v    any
 		keys string
 	}{
-		"Settings":      {app.Settings{}, "language theme fontSize scrollback connectTimeout keepalive useAgent rememberPasswords identities shell fontFamily sidebarWidth sidebarCollapsed hotkeys wheelZoom checkUpdates programClipboard"},
+		"Settings":      {app.Settings{}, "language theme fontSize scrollback connectTimeout keepalive useAgent rememberPasswords identities shell fontFamily sidebarWidth sidebarCollapsed hotkeys wheelZoom checkUpdates programClipboard editor"},
 		"SettingsState": {app.SettingsState{}, "settings language"},
 		"Boot":          {app.Boot{}, "platform version developer projectUrl settings language tree sessions localShell canPickFile canUpdate importOffer warnings defaults"},
 		"Defaults":      {app.Defaults{}, "user port jump identity color"},
@@ -92,6 +92,7 @@ func TestExportedMethodSet(t *testing.T) {
 		ExportBackup OpenBackup UnlockBackup ImportBackup CloseBackup Fonts ClearOutput SaveLog
 		FindFiles CancelFindFiles ListFolders
 		TmuxHistory
+		OpenEditor
 		OpenProject CheckUpdate AutoCheckUpdate InstallUpdate OpenRelease
 		ServiceShutdown`)
 	typ := reflect.TypeOf(&app.Service{})

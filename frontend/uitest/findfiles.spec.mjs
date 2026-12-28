@@ -193,8 +193,9 @@ test('a local search: rows as text, and a refusal marks its field', async ({ pag
   await openWindow(page);
   const textOnly = async (expected) => {
     await expect(rows(page)).toHaveText([expected]);
-    expect(await rows(page).evaluate((li) => [li.childNodes.length, li.firstChild.nodeType, li.textContent]))
-      .toEqual([1, 3, expected]);
+    // the row is one link that holds one text node
+    expect(await rows(page).evaluate((li) => [li.childNodes.length, li.firstChild.childNodes.length,
+      li.firstChild.firstChild.nodeType, li.textContent])).toEqual([1, 1, 3, expected]);
     await expect(id(page, 'ff-results').locator('img, b, a')).toHaveCount(0);
   };
 

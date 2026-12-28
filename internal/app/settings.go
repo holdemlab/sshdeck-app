@@ -40,6 +40,8 @@ type Settings struct {
 	CheckUpdates bool `yaml:"check_updates" json:"checkUpdates"`
 	// ProgramClipboard lets a program in a terminal copy to the clipboard.
 	ProgramClipboard bool `yaml:"program_clipboard" json:"programClipboard"`
+	// Editor opens the found files; "" is the one of their machine.
+	Editor string `yaml:"editor" json:"editor"`
 }
 
 // clone returns s with its own slice and map.
@@ -106,6 +108,9 @@ func (s Settings) validated() (Settings, error) {
 	}
 	if s.FontFamily != "" && !validFontFamily(s.FontFamily) {
 		return s, invalidField("fontFamily", "use letters, digits, spaces and - _ . + ( ), at most %d characters", MaxFontFamily)
+	}
+	if len(s.Editor) > 255 || strings.ContainsFunc(s.Editor, unsafeInQuotes) {
+		return s, invalidField("editor", `at most 255 bytes, without control characters, ' \ and !`)
 	}
 	for _, r := range []struct {
 		field         string

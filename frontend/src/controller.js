@@ -203,6 +203,8 @@ export function createController(api, { win = window, doc = document } = {}) {
     // must leave the modes of a running vim or tmux alone.
     if (tab(info.id)?.state === 'closed' && info.state !== 'closed') terminals.newConnection(info.id);
     dispatch({ type: 'tab/info', info });
+    // quit as it should be: nothing is left to read in its tab
+    if (info.state === 'closed' && !info.reason && tab(info.id)?.kind === 'editor') editorEnded(info.id);
   }
 
   function perform(entry, action) {
@@ -356,7 +358,45 @@ export function createController(api, { win = window, doc = document } = {}) {
     }
   }
 
-  const disconnect = (id) => api.disconnect(id).then(applyInfo, fail);
+  const editorsOf = (id) => store.getState().tabs.filter((x) => x.parent === id);
+  const isEditing = (id) => editorsOf(id).some((x) => x.state === 'connected');
+  // the service closes and forgets the editors of a session it disconnects
+  async function disconnect(id) {
+    if (isEditing(id) && !await confirm({
+      title: t('action.disconnect'), text: t('edit.parentText', tab(id).name), ok: t('action.disconnect'), danger: true,
+    })) return;
+    try {
+      applyInfo(await api.disconnect(id));
+    } catch (err) {
+      fail(err);
+      return;
+    }
+    for (const editor of editorsOf(id)) await dropTab(editor.id);
+  }
+
+  // The found file opens in an editor of its machine, in a tab of its own.
+  async function openEditor(id, hit) {
+    const { term } = terminals.get(id);
+    const info = await api.openEditor(id, hit.path, hit.line, term.cols, term.rows);
+    if (store.getState().dialog?.type === 'findFiles') dispatch({ type: 'dialog', dialog: null });
+    openSession(info);
+  }
+
+  // afterEditor goes back to the tab an editor was opened from, and to its
+  // results unless something else waits for an answer there.
+  function afterEditor(parent) {
+    const shell = tab(parent);
+    if (!shell) return;
+    activate(parent);
+    const { confirm: asked, help, fileSearch } = ui.getState();
+    if (shell.state !== 'connected' || store.getState().dialog || asked || help || shell.prompt) return;
+    if (fileSearch?.tabId === parent) openDialog({ type: 'findFiles', tabId: parent });
+  }
+
+  async function editorEnded(id) {
+    const { parent } = tab(id);
+    if (!closed.has(id) && await dropTab(id)) afterEditor(parent);
+  }
   // The result may be older than the events that follow it: attaching again
   // brings the current state.
   const reconnect = (id) => api.reconnect(id).then(() => attach(id), fail);
@@ -364,23 +404,37 @@ export function createController(api, { win = window, doc = document } = {}) {
   async function closeTab(id) {
     const target = tab(id);
     if (!target) return;
+    const editor = target.kind === 'editor';
     if (target.state === 'connecting' || target.state === 'connected') {
+      const text = editor ? 'edit.closeText' : isEditing(id) ? 'edit.parentText' : 'close.text';
       const yes = await confirm({
-        title: t('close.title'), text: t('close.text', target.name), ok: t('close.ok'), danger: true,
+        title: t('close.title'), text: t(text, target.name), ok: t('close.ok'), danger: true,
       });
       if (!yes) return;
     }
+    for (const x of editorsOf(id)) await dropTab(x.id);
+    if (await dropTab(id) && editor) afterEditor(target.parent);
+  }
+
+  // dropTab forgets a session and its tab; false when there was none to drop.
+  async function dropTab(id) {
+    const target = tab(id);
+    if (!target) return false;
     closed.add(id);
     if (target.state !== 'gone') {
       try {
         await api.closeSession(id);
       } catch (err) {
-        if (err.code !== 'E_NOT_FOUND') return fail(err);
+        if (err.code !== 'E_NOT_FOUND') {
+          fail(err);
+          return false;
+        }
       }
     }
     if (store.getState().active === id) ui.dispatch({ tunnels: false });
     dispatch({ type: 'tab/close', id });
     terminals.dispose(id);
+    return true;
   }
 
   async function reply(id, prompt, call) {
@@ -473,7 +527,7 @@ export function createController(api, { win = window, doc = document } = {}) {
         items: [
           item('ctx-find-history', 'ctx.findHistory', 'search', { onSelect: () => openFind(id) }),
           item('ctx-find-files', 'ctx.findFiles', 'search',
-            { disabled: !connected, onSelect: () => openDialog({ type: 'findFiles', tabId: id }) }),
+            { disabled: !connected || tab(id).kind === 'editor', onSelect: () => openDialog({ type: 'findFiles', tabId: id }) }),
         ],
       }),
       item('ctx-terminal', 'ctx.terminal', 'terminal', {
@@ -739,7 +793,7 @@ export function createController(api, { win = window, doc = document } = {}) {
     api, store, ui, terminals, start, toast, fail, describe, confirm, confirmPublic,
     connect, openEntry, openLocal, activate, disconnect, reconnect, closeTab, answer, cancelPrompt,
     pressKey, saveSettings, setSidebar, boot, toggleTunnels, closeFind,
-    checkUpdate, installUpdate, requestUpdate, openDialog,
+    checkUpdate, installUpdate, requestUpdate, openDialog, openEditor,
     setTree: (tree) => dispatch({ type: 'tree', tree }),
     closeDialog: () => dispatch({ type: 'dialog', dialog: null }),
     openHelp: (help) => ui.dispatch({ help }),

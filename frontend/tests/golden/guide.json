@@ -110,6 +110,10 @@
         "on": "linux"
       },
       {
+        "p": "A click on a result, or Enter on it, opens the file in the editor of that machine, at the line where the editor can: the editor from the settings of sshdeck, else VISUAL or EDITOR there, else nano or vi. It runs in a tab of its own; when you quit it, the list of results is back. The search itself never changes files.",
+        "on": "linux"
+      },
+      {
         "p": "Programs such as tmux and vim can put text into the clipboard themselves when they send it to the terminal (OSC 52), while its tab is open and the window is in use. They can never read the clipboard. You can switch this off in the settings.",
         "on": "linux"
       },
@@ -285,6 +289,10 @@
       },
       {
         "p": "«Знайти», «Пошук у файловій системі» відкриває вікно «Знайти файл». Пошук іде на тій машині, де працює вкладка: на цьому комп’ютері для локальної оболонки, на сервері для SSH-сесії. Він лише читає, показує щонайбільше 1000 результатів і зупиняється через 30 секунд. Вкажіть теку, з якої почати, назву файлу, текст, який має бути у файлах, або і те, і те. Без прапорця «Шаблон оболонки (*, ?)» назва береться буквально; «Регулярний вираз» для вмісту є розширеним виразом POSIX. «Ігнорувати теки» приймає назви тек або повні шляхи, розділені двокрапкою. Пошук літер поза ASCII без «Враховувати регістр», цілими словами чи регулярним виразом потребує локалі UTF-8 на тій машині; якщо її немає, пошук про це скаже. На машині потрібні sh, find і grep. Кнопка з текою показує теки тієї машини, щоб вибрати одну з них. «Усі кодування» знаходить текст із літерами поза ASCII, записаний також в однобайтових кодуваннях на кшталт Windows-1251 чи KOI8-U; для цього потрібне «Враховувати регістр», а для вмісту ще й вимкнені «Цілі слова» та «Регулярний вираз». Файли UTF-16 не охоплено.",
+        "on": "linux"
+      },
+      {
+        "p": "Клацання на результаті або Enter на ньому відкриває файл у редакторі тієї машини, на потрібному рядку, якщо редактор це вміє: у редакторі з налаштувань sshdeck, інакше у VISUAL чи EDITOR тієї машини, інакше в nano або vi. Редактор працює у власній вкладці; коли ви вийдете з нього, список результатів повернеться. Сам пошук файлів ніколи не змінює.",
         "on": "linux"
       },
       {

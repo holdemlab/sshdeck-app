@@ -3,7 +3,7 @@ import { t } from '../i18n.js';
 import { HOTKEY_ACTIONS, checkCombo, comboLabel, comboOf, conflictOf } from '../hotkeys.js';
 import { BUNDLED_FONTS, FLAVOURS } from '../theme.js';
 import { html } from './html.js';
-import { Button, Field, Modal } from './Modal.js';
+import { Button, Field, Modal, plain } from './Modal.js';
 
 const THEME_NAMES = { latte: 'Latte', frappe: 'Frappé', macchiato: 'Macchiato', mocha: 'Mocha' };
 const NUMBERS = ['fontSize', 'scrollback', 'keepalive', 'connectTimeout'];
@@ -19,6 +19,7 @@ const FIELDS = {
   connectTimeout: ['connection', 's-timeout'],
   keepalive: ['connection', 's-keepalive'],
   shell: ['connection', 's-shell'],
+  editor: ['general', 's-editor'],
   hotkeys: ['hotkeys', 'hotkey-copy'],
 };
 
@@ -309,6 +310,10 @@ export function SettingsDialog({ c, state, dialog }) {
           ${select('fontFamily', 's-font', t('settings.font'), fontOptions(),
             fonts?.length === 0 ? t('settings.fontNone') : undefined)}
           ${number('scrollback', 's-scrollback', t('settings.scrollback'))}
+          <${Field} id="s-editor" label=${t('settings.editor')} hint=${t('settings.editorHint')}>
+            <input id="s-editor" data-testid="s-editor" ...${plain} value=${form.editor} ...${marks('editor')}
+              onInput=${(e) => set('editor', e.currentTarget.value)} />
+          <//>
           ${check('programClipboard', 's-program-clipboard', t('settings.programClipboard'))}
           ${state.boot.canUpdate && check('checkUpdates', 's-check-updates', t('settings.checkUpdates'))}
         <//>

@@ -14,9 +14,9 @@ export function Overlay({ c, tab }) {
       <h2><${Spinner} />${t('state.connecting')}</h2>
       <p class="route">${tab.route}</p>
       ${tab.lines.length > 0 && html`<div class="lines">${tab.lines.map((line, i) => html`<p key=${i}>${line}</p>`)}</div>`}
-      <div class="actions">
+      ${tab.kind !== 'editor' && html`<div class="actions">
         <${Button} data-testid="btn-cancel-connect" onClick=${() => c.disconnect(tab.id)}>${t('action.cancelConnect')}<//>
-      </div>`;
+      </div>`}`;
   } else if (state === 'gone') {
     content = html`
       <h2>${t('state.gone')}</h2>
@@ -30,9 +30,9 @@ export function Overlay({ c, tab }) {
       <p class="route">${tab.route}</p>
       ${failed && html`<p class="reason" data-testid="overlay-reason">${tab.reason}</p>`}
       <div class="actions">
-        <${Button} kind="primary" data-testid="btn-reconnect" onClick=${() => c.reconnect(tab.id)}>
+        ${tab.kind !== 'editor' && html`<${Button} kind="primary" data-testid="btn-reconnect" onClick=${() => c.reconnect(tab.id)}>
           <${Icon} name="refresh" />${t('action.reconnect')}
-        <//>
+        <//>`}
         ${failed && tab.reason.includes('SHA256:') && html`
           <${Button} data-testid="btn-known-hosts" onClick=${() => c.openDialog({ type: 'settings', section: 'hosts' })}>
             ${t('action.knownHosts')}

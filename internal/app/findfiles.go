@@ -458,6 +458,9 @@ func (s *Service) claimFind(id uint64) (user context.Context, local bool, releas
 	if info.State != session.StateConnected.String() {
 		return nil, false, nil, coreError(session.ErrNotConnected, CodeNotConnected)
 	}
+	if info.Kind == "tunnel" || info.Kind == "editor" {
+		return nil, false, nil, coreError(session.ErrUnsupported, CodeUnsupported)
+	}
 	user, cancel := context.WithCancel(context.Background())
 	if err := s.addFind(session.ID(id), cancel); err != nil {
 		cancel()

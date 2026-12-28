@@ -699,3 +699,5 @@ input[type=radio] { flex: none; width: 16px; height: 16px; margin: 0; accent-col
 
 .ff-results { list-style: none; font: 12px var(--mono-font); -webkit-user-select: text; user-select: text; }
 .ff-results li { padding: 2px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ff-hit { cursor: pointer; }
+.ff-hit:hover { color: var(--mauve); }
