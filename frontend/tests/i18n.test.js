@@ -64,28 +64,39 @@ test('fixed strings', () => {
     'update.fromTray': ['Version v{0} is available. See Settings, About.',
       'Доступна версія v{0}. Дивіться «Налаштування», «Про програму».'],
     'ctx.findFiles': ['Search in the file system', 'Пошук у файловій системі'],
-    'files.title': ['Search in the file system of {0}', 'Пошук у файловій системі «{0}»'],
-    'files.dir': ['Folder to search in', 'Тека, у якій шукати'],
+    'files.title': ['Find file', 'Знайти файл'],
+    'files.dir': ['Start at', 'Почати з'],
     'files.dirHint': ['A full path, or ~ for the home folder', 'Повний шлях або ~ для домашньої теки'],
-    'files.name': ['File name or a part of it', 'Назва файлу або її частина'],
-    'files.nameHint': ['Upper and lower case differ. * and ? work as wildcards.',
-      'Великі й малі літери розрізняються. * та ? працюють як шаблони.'],
-    'files.search': ['Search', 'Шукати'],
+    'files.ignore': ['Ignore folders', 'Ігнорувати теки'],
+    'files.ignoreList': ['Folders to ignore', 'Теки, які ігнорувати'],
+    'files.ignoreHint': ['Folder names or full paths, separated by a colon', 'Назви тек або повні шляхи, розділені двокрапкою'],
+    'files.nameGroup': ['Name', 'Назва'],
+    'files.contentGroup': ['Content', 'Вміст'],
+    'files.name': ['File name', 'Назва файлу'],
+    'files.content': ['File content', 'Вміст файлу'],
+    'files.recursive': ['Search in subfolders', 'Шукати в підтеках'],
+    'files.followLinks': ['Follow symbolic links', 'Переходити за символічними посиланнями'],
+    'files.pattern': ['Shell pattern (*, ?)', 'Шаблон оболонки (*, ?)'],
+    'files.case': ['Match case', 'Враховувати регістр'],
+    'files.skipHidden': ['Skip hidden', 'Пропускати приховані'],
+    'files.words': ['Whole words', 'Цілі слова'],
+    'files.regex': ['Regular expression', 'Регулярний вираз'],
+    'files.firstHit': ['First match only', 'Лише перший збіг'],
+    'files.search': ['Find', 'Знайти'],
     'files.stop': ['Stop', 'Зупинити'],
     'files.searching': ['Searching…', 'Пошук…'],
     'files.found': ['Found: {0}', 'Знайдено: {0}'],
     'files.none': ['Nothing found', 'Нічого не знайдено'],
-    'files.truncated': ['Showing the first {0}. Narrow the search to see the rest.',
-      'Показано перші {0}. Уточніть пошук, щоб побачити решту.'],
-    'files.timedOut': ['Stopped after {0} seconds; the list may be incomplete.',
-      'Зупинено через {0} с; список може бути неповним.'],
-    'files.partial': ['Some folders could not be read.', 'Деякі теки прочитати не вдалося.'],
+    'files.truncated': ['Showing the first {0}. Narrow the search to see the rest.', 'Показано перші {0}. Уточніть пошук, щоб побачити решту.'],
+    'files.timedOut': ['Stopped after {0} seconds; the list may be incomplete.', 'Зупинено через {0} с; список може бути неповним.'],
+    'files.partial': ['Some folders or files could not be read.', 'Деякі теки або файли прочитати не вдалося.'],
   };
   for (const [key, [en, uk]] of Object.entries(table)) {
     assert.equal(messages.en[key], en);
     assert.equal(messages.uk[key], uk);
   }
   assert.ok(!('settings.look' in messages.en), 'settings.look is no longer used');
+  assert.ok(!('files.nameHint' in messages.en), 'files.nameHint is no longer used');
 });
 
 test('every key used in the sources exists', () => {

@@ -445,6 +445,11 @@ input[type=radio] { flex: none; width: 16px; height: 16px; margin: 0; accent-col
 
 /* A fixed height: the dialog does not jump between its sections. */
 .modal.settings { width: min(720px, 100%); height: min(540px, 100%); }
+.modal.find { width: min(720px, 100%); }
+.find-columns { align-items: start; }
+.find-group { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.check.off { color: var(--subtext0); cursor: default; }
+.find input:disabled { color: var(--subtext0); }
 .settings .modal-body { flex: 1; padding: 0; overflow: hidden; }
 .settings .modal-body > .settings-layout { flex: 1; min-height: 0; }
 .settings-layout { display: grid; grid-template-columns: 184px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
@@ -675,6 +680,7 @@ input[type=radio] { flex: none; width: 16px; height: 16px; margin: 0; accent-col
 [data-layout=phone] .modal-form > .modal-body { flex: 1; }
 [data-layout=phone] .modal-form-inner > .modal-body { flex: 1; }
 [data-layout=phone] .modal-footer > .btn { flex: 1; }
+[data-layout=phone] .find-columns { grid-template-columns: 1fr; }
 
 [data-layout=phone] .toasts {
   right: calc(8px + var(--inset-right));

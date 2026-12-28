@@ -340,6 +340,17 @@ export async function sessionAction(page, testInfo, testid) {
   await id(page, testid).click();
 }
 
+// expectNoFindEntry: the tab in front offers no file search beside its actions,
+// neither in the tab bar nor, on a phone, in the menu of it.
+export async function expectNoFindEntry(page, testInfo) {
+  if (isPhone(testInfo)) {
+    await id(page, 'more').click();
+    await expect(page.getByRole('menuitem').first()).toBeVisible();
+  }
+  await expect(id(page, 'menu-find-files')).toHaveCount(0);
+  if (isPhone(testInfo)) await page.keyboard.press('Escape');
+}
+
 // askThenConfirm checks a destructive action: cancel keeps the row, confirm
 // removes it.
 export async function askThenConfirm(page, trigger, gone) {
