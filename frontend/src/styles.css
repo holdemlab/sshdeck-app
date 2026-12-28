@@ -455,6 +455,9 @@ input[type=radio] { flex: none; width: 16px; height: 16px; margin: 0; accent-col
 .settings-panel > .btn { align-self: flex-start; }
 .settings-panel > section { padding-top: 12px; border-top: 1px solid var(--surface0); }
 .settings-panel select { width: 100%; }
+.hotkey { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; }
+.hotkey .btn { min-width: 160px; margin-left: auto; }
+.hotkey .btn[data-recording] { border-color: var(--mauve); }
 [data-layout=phone] .settings-layout { display: flex; flex-direction: column; }
 [data-layout=phone] .settings-nav {
   flex: none;

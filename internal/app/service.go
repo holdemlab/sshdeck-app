@@ -149,6 +149,7 @@ type Boot struct {
 	CanUpdate   bool          `json:"canUpdate"`   // Options.Update != nil
 	ImportOffer string        `json:"importOffer"` // path that ImportSessions would read, or ""
 	Warnings    []string      `json:"warnings"`
+	Defaults    Settings      `json:"defaults"` // DefaultSettings of the platform
 }
 
 // Boot applies the language for the page's locale and returns a snapshot.
@@ -175,6 +176,7 @@ func (s *Service) Boot(locale string) (Boot, error) {
 		CanUpdate:   s.opts.Update != nil,
 		ImportOffer: s.importOffer(),
 		Warnings:    warnings,
+		Defaults:    DefaultSettings(s.platform),
 	}, nil
 }
 

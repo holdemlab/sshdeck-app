@@ -38,9 +38,9 @@ func TestJSONFieldNames(t *testing.T) {
 		v    any
 		keys string
 	}{
-		"Settings":      {app.Settings{}, "language theme fontSize scrollback connectTimeout keepalive useAgent rememberPasswords identities shell fontFamily sidebarWidth sidebarCollapsed"},
+		"Settings":      {app.Settings{}, "language theme fontSize scrollback connectTimeout keepalive useAgent rememberPasswords identities shell fontFamily sidebarWidth sidebarCollapsed hotkeys wheelZoom"},
 		"SettingsState": {app.SettingsState{}, "settings language"},
-		"Boot":          {app.Boot{}, "platform version developer projectUrl settings language tree sessions localShell canPickFile canUpdate importOffer warnings"},
+		"Boot":          {app.Boot{}, "platform version developer projectUrl settings language tree sessions localShell canPickFile canUpdate importOffer warnings defaults"},
 		"Defaults":      {app.Defaults{}, "user port jump identity color"},
 		"SessionNode":   {app.SessionNode{}, "id name path host defaults command forwards note target color jumpUsers"},
 		"FolderNode":    {app.FolderNode{}, "name path defaults color collapsed jumpUsers folders sessions"},
@@ -82,7 +82,7 @@ func TestExportedMethodSet(t *testing.T) {
 		Tree SaveSession DeleteSession SaveFolder DeleteFolder SetCollapsed ImportSessions
 		Connect OpenLocal Sessions Attach Detach DetachAll Ack Write Resize Answer CancelPrompt Reconnect Disconnect CloseSession
 		Forwards AddForward ToggleForward RemoveForward
-		Keys GenerateKey ImportKey ImportKeyFile DeleteKey SetKeyDefault InstallKey UseKey KnownHosts ForgetHost SetStatusBar SetSidebar
+		Keys GenerateKey ImportKey ImportKeyFile DeleteKey SetKeyDefault InstallKey UseKey KnownHosts ForgetHost SetStatusBar SetSidebar SetFontSize
 		ExportBackup OpenBackup UnlockBackup ImportBackup CloseBackup Fonts
 		OpenProject CheckUpdate InstallUpdate OpenRelease
 		ServiceShutdown`)

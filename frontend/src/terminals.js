@@ -14,7 +14,7 @@ import { FONT, fontStack, xtermTheme } from './theme.js';
 const NEW_CONNECTION = '\x18\x1b[?1047l\x1b[!p\x1b[?9l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1004l\x1b[?1006l\x1b[?1016l'
   + '\x1b[?2004l\x1b[?1l\x1b>';
 
-export function createTerminals({ api, onInput, onKey, onError }) {
+export function createTerminals({ api, onInput, onKey, onWheel, onError }) {
   const entries = new Map();
   let options = { fontSize: 14, fontFamily: FONT, scrollback: 5000, theme: xtermTheme('mocha') };
 
@@ -53,6 +53,8 @@ export function createTerminals({ api, onInput, onKey, onError }) {
     });
     term.attachCustomKeyEventHandler((e) => onKey(entry, e));
     touchScroll(entry);
+    // before xterm, which would scroll
+    el.addEventListener('wheel', onWheel, { capture: true, passive: false });
     new ResizeObserver(() => requestAnimationFrame(() => refit(entry))).observe(el);
     entries.set(id, entry);
     return entry;

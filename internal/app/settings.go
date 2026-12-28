@@ -3,6 +3,7 @@ package app
 import (
 	"errors"
 	"io/fs"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -32,6 +33,16 @@ type Settings struct {
 	// The session list of the desktop layout.
 	SidebarWidth     int  `yaml:"sidebar_width" json:"sidebarWidth"` // 0 = default
 	SidebarCollapsed bool `yaml:"sidebar_collapsed" json:"sidebarCollapsed"`
+	// The keys of the terminal.
+	Hotkeys   map[string]string `yaml:"hotkeys" json:"hotkeys"`      // action → combination
+	WheelZoom bool              `yaml:"wheel_zoom" json:"wheelZoom"` // Ctrl+wheel changes the font size
+}
+
+// clone returns s with its own slice and map.
+func (s Settings) clone() Settings {
+	s.Identities = append([]string{}, s.Identities...)
+	s.Hotkeys = maps.Clone(s.Hotkeys)
+	return s
 }
 
 // The widths of the session list that can be stored, in pixels. The page
@@ -69,6 +80,7 @@ func DefaultSettings(platform string) Settings {
 		Language: "auto", Theme: "auto", FontSize: 14, Scrollback: 5000,
 		ConnectTimeout: 15, Keepalive: 30, RememberPasswords: true,
 		Identities: []string{}, Shell: "auto",
+		Hotkeys: DefaultHotkeys(), WheelZoom: true,
 	}
 	if platform != "android" {
 		s.UseAgent = true
@@ -117,11 +129,17 @@ func (s Settings) validated() (Settings, error) {
 		}
 	}
 	s.Identities = identities
+	hotkeys, err := validHotkeys(s.Hotkeys)
+	if err != nil {
+		return s, err
+	}
+	s.Hotkeys = hotkeys
 	return s, nil
 }
 
 // loadSettings reads path over the defaults. On any problem the defaults are
-// returned together with the error, and the file is left alone.
+// returned together with the error, and the file is left alone. Unusable
+// hotkeys are a problem of their own: only they are replaced.
 func loadSettings(path, platform string) (Settings, error) {
 	defaults := DefaultSettings(platform)
 	data, err := os.ReadFile(path)
@@ -132,13 +150,16 @@ func loadSettings(path, platform string) (Settings, error) {
 		return defaults, err
 	}
 	s := DefaultSettings(platform)
+	s.Hotkeys = nil // the file's own, not merged into the defaults
 	if err := yaml.Unmarshal(data, &s); err != nil {
 		return defaults, err
 	}
+	hotkeys, unusable := readHotkeys(s.Hotkeys)
+	s.Hotkeys = hotkeys
 	if s, err = s.validated(); err != nil {
 		return defaults, err
 	}
-	return s, nil
+	return s, unusable
 }
 
 // storeSettings writes and adopts s. s.mu is held.
@@ -157,9 +178,7 @@ func (s *Service) storeSettings(v Settings) error {
 func (s *Service) currentSettings() Settings {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	v := s.settings
-	v.Identities = append([]string{}, v.Identities...)
-	return v
+	return s.settings.clone()
 }
 
 // coreSettings is the form the core takes, built for every Spec.
@@ -213,16 +232,27 @@ func (s *Service) saveSettings(v Settings, locale string) (SettingsState, error)
 	if !v.RememberPasswords {
 		s.secrets.Clear()
 	}
-	return SettingsState{Settings: v, Language: applyLanguage(v.Language, locale)}, nil
+	return SettingsState{Settings: v.clone(), Language: applyLanguage(v.Language, locale)}, nil
 }
 
 // SetSidebar stores the width and the collapsed state of the session list and
 // returns the settings. Nothing else changes.
 func (s *Service) SetSidebar(width int, collapsed bool) (Settings, error) {
+	return s.changeSettings(func(v *Settings) { v.SidebarWidth, v.SidebarCollapsed = width, collapsed })
+}
+
+// SetFontSize stores the terminal font size and returns the settings. Nothing
+// else changes.
+func (s *Service) SetFontSize(size int) (Settings, error) {
+	return s.changeSettings(func(v *Settings) { v.FontSize = size })
+}
+
+// changeSettings applies change to the stored settings under one lock.
+func (s *Service) changeSettings(change func(*Settings)) (Settings, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	v := s.settings
-	v.SidebarWidth, v.SidebarCollapsed = width, collapsed
+	change(&v)
 	v, err := v.validated()
 	if err != nil {
 		return Settings{}, err
@@ -230,8 +260,7 @@ func (s *Service) SetSidebar(width int, collapsed bool) (Settings, error) {
 	if err := s.storeSettings(v); err != nil {
 		return Settings{}, err
 	}
-	v.Identities = slices.Clone(v.Identities)
-	return v, nil
+	return v.clone(), nil
 }
 
 // ForgetSecrets drops the passwords and keys remembered in memory.

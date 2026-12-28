@@ -6,7 +6,7 @@ const METHODS = ['Boot', 'SaveSettings', 'ForgetSecrets', 'Tree', 'SaveSession',
   'DeleteFolder', 'SetCollapsed', 'ImportSessions', 'Connect', 'OpenLocal', 'Sessions', 'Attach', 'Detach', 'DetachAll',
   'Ack', 'Write', 'Resize', 'Answer', 'CancelPrompt', 'Reconnect', 'Disconnect', 'CloseSession', 'Forwards',
   'AddForward', 'ToggleForward', 'RemoveForward', 'Keys', 'GenerateKey', 'ImportKey', 'ImportKeyFile', 'DeleteKey',
-  'SetKeyDefault', 'InstallKey', 'UseKey', 'KnownHosts', 'ForgetHost', 'SetStatusBar', 'SetSidebar',
+  'SetKeyDefault', 'InstallKey', 'UseKey', 'KnownHosts', 'ForgetHost', 'SetStatusBar', 'SetSidebar', 'SetFontSize',
   'ExportBackup', 'OpenBackup', 'UnlockBackup', 'ImportBackup', 'CloseBackup', 'Fonts',
   'OpenProject', 'CheckUpdate', 'InstallUpdate', 'OpenRelease'];
 const camel = (n) => n[0].toLowerCase() + n.slice(1);
@@ -27,7 +27,7 @@ test('every bound method is called by its Go name with the arguments unchanged',
     assert.equal(args[0], arg);
     assert.deepEqual(args.slice(1), [2, false]);
   }
-  assert.equal(calls.length, 50);
+  assert.equal(calls.length, 51);
   await api.setStatusBar(true);
   assert.deepEqual(calls.at(-1), [`${SERVICE}.SetStatusBar`, true]);
   await api.sessions();

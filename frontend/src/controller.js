@@ -6,12 +6,19 @@ import { reconcile } from './reconcile.js';
 import { replayOf } from './stream.js';
 import { applyModifiers, createModifiers, keySequence, layoutSequence } from './keys.js';
 import { setLanguage, t } from './i18n.js';
+import { actionOf } from './hotkeys.js';
 import { cssVars, loadFont, resolveTheme } from './theme.js';
 import { readClipboard, writeClipboard } from './clipboard.js';
 
 const PHONE_WIDTH = 720;
 const POLL_MS = 3000;
 const RESUME_GAP_MS = 500;
+const SIZE_SAVE_MS = 400; // after the last change of the font size
+const WHEEL_STEP_MS = 40;
+// The distance of one step of the wheel, in pixels, and of one line. A notch is
+// at least that: WebKitGTK sends height^(2/3), 58 in the lowest window.
+const WHEEL_NOTCH_PX = 40;
+const WHEEL_PAUSE_MS = 200; // ends a gesture
 
 export function createController(api, { win = window, doc = document } = {}) {
   const store = createStore(reducer, initialState());
@@ -43,6 +50,10 @@ export function createController(api, { win = window, doc = document } = {}) {
   let pasting = false;
   let terminalFont = ''; // the family the terminals use: loaded, or none
   let fontTurn = 0; // the newest start or save that loads a font
+  let sizeTimer = 0; // a font size that is not saved yet
+  let wheeled = 0; // when the wheel last changed the size
+  const wheel = { sum: 0, at: 0 }; // the distance of the gesture so far
+  let written = Promise.resolve(); // the writes of the settings so far
 
   const tab = (id) => store.getState().tabs.find((x) => x.id === id);
   const activeTab = () => tab(store.getState().active);
@@ -107,23 +118,32 @@ export function createController(api, { win = window, doc = document } = {}) {
     // false keeps xterm from handling the event.
     onKey(entry, e) {
       if (e.type === 'keyup') return true;
+      const action = e.type === 'keydown' && actionOf(store.getState().boot?.settings.hotkeys ?? {}, e);
+      if (action && actions[action](entry) !== false) {
+        e.preventDefault();
+        return false;
+      }
       const data = layoutSequence(e);
       if (data !== null) {
         e.preventDefault(); // so no keypress or text follows
         if (e.type === 'keydown') entry.term.input(data);
         return false;
       }
-      if (e.type !== 'keydown' || !e.ctrlKey || !e.shiftKey || e.altKey) return true;
-      if (e.code === 'KeyC') {
-        const text = entry.term.getSelection();
-        if (text) writeClipboard(text).catch(fail);
-      } else if (e.code === 'KeyV') {
-        paste(entry.id);
-      } else {
-        return true;
-      }
-      e.preventDefault();
-      return false;
+      return true;
+    },
+    onWheel(e) {
+      if (!e.ctrlKey || !store.getState().boot?.settings.wheelZoom) return;
+      e.preventDefault(); // no scroll, no zoom of the page
+      e.stopPropagation();
+      const delta = e.deltaY * [1, WHEEL_NOTCH_PX, WHEEL_NOTCH_PX][e.deltaMode]; // pixels, lines, pages
+      if (e.timeStamp - wheel.at > WHEEL_PAUSE_MS || delta * wheel.sum < 0) wheel.sum = 0;
+      wheel.at = e.timeStamp;
+      wheel.sum += delta;
+      if (Math.abs(wheel.sum) < WHEEL_NOTCH_PX) return;
+      wheel.sum = 0;
+      if (e.timeStamp - wheeled < WHEEL_STEP_MS) return;
+      wheeled = e.timeStamp;
+      zoom(delta < 0 ? 1 : -1);
     },
   });
 
@@ -328,6 +348,19 @@ export function createController(api, { win = window, doc = document } = {}) {
 
   // ---- keys ----
 
+  // What the hotkeys do, by the ids of HOTKEY_ACTIONS. false leaves the key to
+  // the program.
+  const actions = {
+    copy(entry) {
+      const text = entry.term.getSelection();
+      if (!text) return false;
+      writeClipboard(text).catch(fail);
+    },
+    paste: (entry) => paste(entry.id),
+    fontLarger: () => zoom(1),
+    fontSmaller: () => zoom(-1),
+  };
+
   async function paste(id) {
     const entry = terminals.get(id);
     if (!entry) return;
@@ -425,10 +458,39 @@ export function createController(api, { win = window, doc = document } = {}) {
     return () => { if (!ok) toast('error', t('settings.fontFailed', name)); };
   }
 
+  // inTurn runs the writes one after another: the last choice stays.
+  function inTurn(write) {
+    const done = written.then(write);
+    written = done.catch(() => {});
+    return done;
+  }
+
+  // zoom changes the font size of every terminal at once and saves it later.
+  function zoom(step) {
+    const { settings, language } = store.getState().boot;
+    const fontSize = Math.min(32, Math.max(8, settings.fontSize + step));
+    if (fontSize === settings.fontSize) return;
+    dispatch({ type: 'settings', settings: { ...settings, fontSize }, language });
+    appearance();
+    clearTimeout(sizeTimer);
+    sizeTimer = setTimeout(flushFontSize, SIZE_SAVE_MS);
+  }
+
+  function flushFontSize() {
+    if (!sizeTimer) return;
+    clearTimeout(sizeTimer);
+    sizeTimer = 0;
+    const size = store.getState().boot.settings.fontSize;
+    inTurn(() => api.setFontSize(size)).catch(fail);
+  }
+
   async function saveSettings(form) {
-    // The default keys may have changed since the page started.
-    const { settings } = await api.boot(navigator.language);
-    const saved = await api.saveSettings({ ...settings, ...form }, navigator.language);
+    flushFontSize(); // before the form, whose size is the one that stays
+    const saved = await inTurn(async () => {
+      // The default keys may have changed since the page started.
+      const { settings } = await api.boot(navigator.language);
+      return api.saveSettings({ ...settings, ...form }, navigator.language);
+    });
     // Saved: the page knows at once, only the terminals wait for the font.
     dispatch({ type: 'settings', settings: saved.settings, language: saved.language });
     const report = await useFont(saved.settings.fontFamily);
@@ -437,12 +499,10 @@ export function createController(api, { win = window, doc = document } = {}) {
     report();
   }
 
-  // The saves run one after another: the last choice is the one that stays.
-  let sidebarSaved = Promise.resolve();
   function setSidebar(width, collapsed) {
     const { settings, language } = store.getState().boot;
     dispatch({ type: 'settings', settings: { ...settings, sidebarWidth: width, sidebarCollapsed: collapsed }, language });
-    sidebarSaved = sidebarSaved.then(() => api.setSidebar(width, collapsed)).catch(fail);
+    inTurn(() => api.setSidebar(width, collapsed)).catch(fail);
   }
 
   async function boot() {
@@ -476,6 +536,7 @@ export function createController(api, { win = window, doc = document } = {}) {
     coarse.addEventListener('change', () => ui.dispatch({ touch: coarse.matches }));
     win.addEventListener('resize', () => ui.dispatch({ layout: layoutOf(), width: win.innerWidth }));
     win.addEventListener('pageshow', resume);
+    win.addEventListener('pagehide', flushFontSize);
     doc.addEventListener('visibilitychange', resume);
     setInterval(poll, POLL_MS);
     // A page that went away with the backup dialog open left the file in Go.

@@ -1,12 +1,13 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { t } from '../i18n.js';
+import { HOTKEY_ACTIONS, checkCombo, comboLabel, comboOf, conflictOf } from '../hotkeys.js';
 import { BUNDLED_FONTS, FLAVOURS } from '../theme.js';
 import { html } from './html.js';
 import { Button, Field, Modal } from './Modal.js';
 
 const THEME_NAMES = { latte: 'Latte', frappe: 'Frappé', macchiato: 'Macchiato', mocha: 'Mocha' };
 const NUMBERS = ['fontSize', 'scrollback', 'keepalive', 'connectTimeout'];
-const SECTIONS = [['general', 'settings.general'], ['connection', 'settings.connection'],
+const SECTIONS = [['general', 'settings.general'], ['hotkeys', 'settings.hotkeys'], ['connection', 'settings.connection'],
   ['security', 'settings.security'], ['hosts', 'settings.knownHosts'], ['about', 'settings.about']];
 // where each field the service may refuse is: its section and control
 const FIELDS = {
@@ -18,18 +19,19 @@ const FIELDS = {
   connectTimeout: ['connection', 's-timeout'],
   keepalive: ['connection', 's-keepalive'],
   shell: ['connection', 's-shell'],
+  hotkeys: ['hotkeys', 'hotkey-copy'],
 };
 
 // Menu is the tab list of the sections: the selection follows the focus.
-function Menu({ section, onSelect, horizontal }) {
+function Menu({ sections, section, onSelect, horizontal }) {
   const onKeyDown = (e) => {
-    const at = SECTIONS.findIndex(([id]) => id === section);
+    const at = sections.findIndex(([id]) => id === section);
     const to = {
-      ArrowDown: at + 1, ArrowRight: at + 1, ArrowUp: at - 1, ArrowLeft: at - 1, Home: 0, End: SECTIONS.length - 1,
+      ArrowDown: at + 1, ArrowRight: at + 1, ArrowUp: at - 1, ArrowLeft: at - 1, Home: 0, End: sections.length - 1,
     }[e.key];
     if (to === undefined) return;
     e.preventDefault();
-    const [id] = SECTIONS[(to + SECTIONS.length) % SECTIONS.length];
+    const [id] = sections[(to + sections.length) % sections.length];
     onSelect(id);
     document.getElementById(`settings-tab-${id}`).focus();
   };
@@ -40,7 +42,7 @@ function Menu({ section, onSelect, horizontal }) {
 
   return html`<div class="settings-nav" data-testid="settings-nav" role="tablist" aria-label=${t('settings.sections')}
     aria-orientation=${horizontal ? 'horizontal' : 'vertical'}>
-    ${SECTIONS.map(([id, label]) => html`
+    ${sections.map(([id, label]) => html`
       <button type="button" role="tab" class="settings-tab" key=${id} id=${`settings-tab-${id}`} data-testid=${`settings-tab-${id}`}
         aria-selected=${String(section === id)} aria-controls=${`settings-panel-${id}`} tabindex=${section === id ? 0 : -1}
         data-autofocus=${section === id ? true : undefined} onClick=${(e) => {
@@ -55,6 +57,62 @@ function Menu({ section, onSelect, horizontal }) {
 const Panel = ({ id, section, busy, children }) => html`
   <div class="settings-panel" role="tabpanel" id=${`settings-panel-${id}`} data-testid=${`settings-panel-${id}`}
     aria-labelledby=${`settings-tab-${id}`} hidden=${section !== id} inert=${busy}>${children}</div>`;
+
+// Hotkeys changes the keys in the form. A click on a row records the next
+// combination.
+function Hotkeys({ form, set, defaults }) {
+  const [recording, setRecording] = useState(''); // the action
+  const [error, setError] = useState('');
+
+  const onKeyDown = (action) => (e) => {
+    if (recording !== action) return;
+    e.preventDefault();
+    e.stopPropagation(); // Escape must not close the dialog
+    if (e.key === 'Escape') {
+      setRecording('');
+      return;
+    }
+    const combo = comboOf(e);
+    if (!combo) return; // a modifier alone
+    setRecording('');
+    const refused = checkCombo(combo);
+    const other = conflictOf(form.hotkeys, action, combo);
+    if (refused) setError(t(`hotkeys.${refused}`));
+    else if (other) setError(t('hotkeys.conflict', comboLabel(combo), t(`hotkeys.${other}`)));
+    else set('hotkeys', { ...form.hotkeys, [action]: combo });
+  };
+
+  const reset = () => {
+    setError('');
+    set('hotkeys', defaults.hotkeys);
+    set('wheelZoom', defaults.wheelZoom);
+  };
+
+  return html`
+    <label class="check">
+      <input data-testid="s-wheel-zoom" type="checkbox" checked=${form.wheelZoom}
+        onChange=${(e) => set('wheelZoom', e.currentTarget.checked)} />
+      <span>${t('settings.wheelZoom')}</span>
+    </label>
+    <p class="hint">${t('hotkeys.hint')}</p>
+    ${HOTKEY_ACTIONS.map((action) => {
+      const active = recording === action;
+      const name = t(`hotkeys.${action}`);
+      const keys = comboLabel(form.hotkeys[action]) || t('hotkeys.unset');
+      return html`<div class="hotkey" key=${action}>
+        <span>${name}</span>
+        <${Button} id=${`hotkey-${action}`} data-testid=${`hotkey-${action}`} data-combo=${form.hotkeys[action]}
+          data-recording=${active ? 'true' : undefined} aria-label=${active ? undefined : t('hotkeys.change', name, keys)}
+          onClick=${(e) => {
+            e.currentTarget.focus(); // not every web view does that on a click
+            setError('');
+            setRecording(action);
+          }} onKeyDown=${onKeyDown(action)} onBlur=${() => setRecording('')}>${active ? t('hotkeys.press') : keys}<//>
+      </div>`;
+    })}
+    ${error && html`<p class="form-error" data-testid="hotkey-error" role="alert">${error}</p>`}
+    <${Button} data-testid="hotkeys-reset" onClick=${reset}>${t('hotkeys.reset')}<//>`;
+}
 
 function KnownHosts({ c }) {
   const [hosts, setHosts] = useState(null);
@@ -166,7 +224,9 @@ export function SettingsDialog({ c, state, dialog }) {
     ...settings, ...Object.fromEntries(NUMBERS.map((n) => [n, String(settings[n])])),
   }));
   const [form, setForm] = useState(initial);
-  const [section, setSection] = useState(() => (SECTIONS.some(([id]) => id === dialog.section) ? dialog.section : 'general'));
+  // a phone has no hotkeys to change
+  const sections = platform === 'android' ? SECTIONS.filter(([id]) => id !== 'hotkeys') : SECTIONS;
+  const [section, setSection] = useState(() => (sections.some(([id]) => id === dialog.section) ? dialog.section : 'general'));
   const [fonts, setFonts] = useState(null);
   const [failure, setFailure] = useState('');
   const [refused, setRefused] = useState(null); // { field } of the last save
@@ -267,7 +327,7 @@ export function SettingsDialog({ c, state, dialog }) {
         <${Button} onClick=${c.closeDialog}>${t('common.cancel')}<//>
         <${Button} type="submit" kind="primary" busy=${busy} data-testid="settings-save">${t('common.save')}<//>`}>
       <div class="settings-layout">
-        <${Menu} section=${section} onSelect=${setSection} horizontal=${c.ui.getState().layout === 'phone'} />
+        <${Menu} sections=${sections} section=${section} onSelect=${setSection} horizontal=${c.ui.getState().layout === 'phone'} />
         <${Panel} id="general" section=${section} busy=${busy}>
           <div class="columns">
             ${select('language', 's-language', t('settings.language'), [['auto', t('settings.auto')], ['en', 'English'], ['uk', 'Українська']])}
@@ -278,6 +338,9 @@ export function SettingsDialog({ c, state, dialog }) {
             fonts?.length === 0 ? t('settings.fontNone') : undefined)}
           ${number('scrollback', 's-scrollback', t('settings.scrollback'))}
         <//>
+        ${platform !== 'android' && html`<${Panel} id="hotkeys" section=${section} busy=${busy}>
+          <${Hotkeys} form=${form} set=${set} defaults=${state.boot.defaults} />
+        <//>`}
         <${Panel} id="connection" section=${section} busy=${busy}>
           <div class="columns">
             ${number('connectTimeout', 's-timeout', t('settings.timeout'))}
