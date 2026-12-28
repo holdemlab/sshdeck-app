@@ -57,6 +57,9 @@ export function createTerminals({ api, onInput, onKey, onPointer, onWheel, onErr
     touchScroll(entry);
     // before xterm, which would report the click to the program
     for (const type of ['pointerdown', 'mousedown', 'contextmenu']) el.addEventListener(type, (e) => onPointer(entry, e), true);
+    // xterm drops the selection on anything it sends, so a move with no button
+    // pressed, which a program may ask to hear of, stays here.
+    el.addEventListener('mousemove', (e) => { if (!e.buttons && term.hasSelection()) e.stopPropagation(); }, true);
     // before xterm, which would scroll
     el.addEventListener('wheel', onWheel, { capture: true, passive: false });
     new ResizeObserver(() => requestAnimationFrame(() => refit(entry))).observe(el);
