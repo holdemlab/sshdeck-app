@@ -2,8 +2,8 @@
 
 package app_test
 
-// The search in the file system. The script of the server side is run by a
-// real shell and a real find over a temporary tree.
+// The search in the file system. The script is run by a real shell, find and
+// grep over a temporary tree.
 
 import (
 	"context"
@@ -24,6 +24,7 @@ import (
 	"syscall"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"golang.org/x/crypto/ssh"
 
@@ -205,11 +206,23 @@ func answers(stdout, stderr string, status int) execFunc {
 	}
 }
 
-// held prints one path and then, for a name with "hang" in it, stays.
+// runs is the sign of the script that the search runs: a line that no start
+// file prints, after one that closes what such a file left open.
+const runs = "\n=sshdeck-find=\n"
+
+// ran is what the script prints: the sign that it runs, the lines of find and
+// grep, and how find ended.
+func ran(lines string) string { return runs + lines + "=0\n" }
+
+// held prints one result and then, for a search for "hang", stays.
 func held(started chan<- struct{}) execFunc {
 	return func(ctx context.Context, ch ssh.Channel, _ string) int {
 		in, _ := io.ReadAll(ch)
-		io.WriteString(ch, "/found/first\n")
+		out := runs + "/found/first\n"
+		if strings.Split(string(in), "\n")[2] != "" { // a search in contents
+			out += "1:x\n"
+		}
+		io.WriteString(ch, out)
 		if strings.Contains(string(in), "hang") {
 			started <- struct{}{}
 			<-ctx.Done()
@@ -217,8 +230,6 @@ func held(started chan<- struct{}) execFunc {
 		return 0
 	}
 }
-
-// --- a real shell on the server --------------------------------------------
 
 // binDir is a PATH that holds only the named programs.
 func binDir(t *testing.T, target func(name string) string, names ...string) string {
@@ -269,9 +280,92 @@ func realShell(bin, home, cwd string) execFunc {
 	}
 }
 
+// --- queries and their results ---------------------------------------------
+
+// byName is a search for names with the options a new window has.
+func byName(dir, name string) app.FileQuery {
+	return app.FileQuery{Dir: dir, Name: name, Recursive: true, Pattern: true, NameCase: true, ContentCase: true}
+}
+
+// with is byName("~", "") changed by f.
+func with(f func(*app.FileQuery)) app.FileQuery {
+	q := byName("~", "")
+	f(&q)
+	return q
+}
+
+// containing is a search in the contents of everything below the home folder.
+func containing(content string) app.FileQuery {
+	return with(func(q *app.FileQuery) { q.Content = content })
+}
+
+// bothKinds are the two kinds of search; "hang" makes held stay.
+var bothKinds = map[string]app.FileQuery{"names": byName("~", "hang"), "contents": containing("hang")}
+
+func paths(res app.FileSearchResult) []string {
+	out := []string{}
+	for _, h := range res.Hits {
+		out = append(out, h.Path)
+	}
+	return out
+}
+
+// rows writes a result as the list shows it, below root and sorted.
+func rows(root string, res app.FileSearchResult) []string {
+	out := []string{}
+	for _, h := range res.Hits {
+		row := strings.TrimPrefix(h.Path, root+"/")
+		if h.Line != 0 || h.Text != "" {
+			row += fmt.Sprintf(":%d:%s", h.Line, h.Text)
+		}
+		out = append(out, row)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// wantRows runs q and compares the whole result.
+func wantRows(t *testing.T, f *fixture, id uint64, root string, q app.FileQuery, want ...string) {
+	t.Helper()
+	var got app.FileSearchResult
+	var err error
+	within(t, waitFor, "FindFiles", func() { got, err = f.svc.FindFiles(id, q) })
+	if err != nil {
+		t.Errorf("FindFiles(%+v): %v", q, err)
+		return
+	}
+	want = slices.Sorted(slices.Values(want))
+	if r := rows(root, got); got.Hits == nil || !slices.Equal(r, want) || got.Truncated || got.TimedOut || got.Partial {
+		t.Errorf("FindFiles(%+v) = %q partial=%v truncated=%v timedOut=%v\nwant %q",
+			q, r, got.Partial, got.Truncated, got.TimedOut, want)
+	}
+}
+
+// wantFail runs q and compares the whole message; an end in "…" leaves the
+// rest open.
+func wantFail(t *testing.T, f *fixture, id uint64, q app.FileQuery, code app.Code, message string) {
+	t.Helper()
+	got, err := f.svc.FindFiles(id, q)
+	want := "[" + string(code) + "] " + message
+	start, open := strings.CutSuffix(want, "…")
+	if err == nil || !open && err.Error() != want || open && !strings.HasPrefix(err.Error(), start) {
+		t.Errorf("FindFiles(%+v) = %+v, %v; want %s", q, got, err, want)
+	}
+}
+
+const noLocale = `this machine has no UTF-8 locale (or no grep): letters outside ASCII can be searched ` +
+	`only with "Match case" on and "Whole words" and "Regular expression" off`
+
 // --- the tree and what is searched for in it -------------------------------
 
 const planted = "PWNED" // what an injected command would create
+
+// hostileValues would run a command or be taken for an option if a shell, find
+// or grep read them as more than text. None holds a slash.
+var hostileValues = []string{
+	"$(touch " + planted + ")", "`touch " + planted + "`", "; touch " + planted, "a && touch " + planted,
+	"| touch " + planted, "it's \"here\"", "'", `"`, "-delete", "-exec rm", "$HOME", "--help", "-r",
+}
 
 // hostileTree is a folder whose names a shell would take for commands.
 func hostileTree(t *testing.T) string {
@@ -285,82 +379,17 @@ func hostileTree(t *testing.T) string {
 	} {
 		write(t, filepath.Join(root, name), "")
 	}
+	write(t, filepath.Join(root, "values"), strings.Join(hostileValues, "\n")+"\n")
 	return root
 }
 
-type search struct{ dir, name string }
-
-// wanted is what a search below start must list: every entry whose own name
-// matches pattern, the folder written as the search names it.
-func wanted(t *testing.T, start, pattern string) []string {
+func everything(t *testing.T, root string) (out []string) {
 	t.Helper()
-	out := []string{}
-	check(t, filepath.WalkDir(start, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		ok, err := filepath.Match(pattern, d.Name())
-		if ok {
-			out = append(out, p)
-		}
+	check(t, filepath.WalkDir(root, func(p string, _ fs.DirEntry, err error) error {
+		out = append(out, p)
 		return err
 	}))
-	slices.Sort(out)
 	return out
-}
-
-// searches runs the same table over a session of any kind. home is the home
-// folder of the machine the session is on and equals root.
-func searches(t *testing.T, f *fixture, id uint64, root string, seen func(search, string)) {
-	t.Helper()
-	const hostile = "it's \"here\"/$(touch " + planted + ")"
-	before := wanted(t, root, "*")
-	for _, c := range []struct {
-		search
-		start, pattern string
-	}{
-		{search{root, "notes"}, root, "*notes*"},
-		{search{"  " + root + " ", " notes "}, root, "*notes*"},
-		{search{"~", "notes"}, root, "*notes*"}, // case differs: not Notes.upper
-		{search{"~/sub", "notes"}, root + "/sub", "*notes*"},
-		{search{"~/Заметки", "мир"}, root + "/Заметки", "*мир*"},
-		{search{root, "my*"}, root, "my*"},
-		{search{root, "no?es.txt"}, root, "no?es.txt"},
-		{search{root, "[n]otes.txt"}, root, "[n]otes.txt"},
-		{search{root, "no-such-name"}, root, "*no-such-name*"},
-		{search{root + "/" + hostile, "deep"}, root + "/" + hostile, "*deep*"},
-		{search{"~/" + hostile, "deep"}, root + "/" + hostile, "*deep*"},
-		{search{"~/; touch " + planted, "dat"}, root + "/; touch " + planted, "*dat*"},
-		{search{root, "$(touch " + planted + ")"}, root, "*$(touch " + planted + ")*"},
-		{search{root, "`touch " + planted + "`"}, root, "*`touch " + planted + "`*"},
-		{search{root, "; touch " + planted}, root, "*; touch " + planted + "*"},
-		{search{root, "a && touch " + planted}, root, "*a && touch " + planted + "*"},
-		{search{root, "| touch " + planted}, root, "*| touch " + planted + "*"},
-		{search{root, "it's \"here\""}, root, "*it's \"here\"*"},
-		{search{root, "'"}, root, "*'*"},
-		{search{root, `"`}, root, `*"*`},
-		{search{root, "-delete"}, root, "*-delete*"},
-		{search{root, "-exec rm"}, root, "*-exec rm*"},
-		{search{root, "$HOME"}, root, "*$HOME*"},
-	} {
-		got, err := f.svc.FindFiles(id, c.dir, c.name)
-		if err != nil {
-			t.Errorf("FindFiles(%q, %q): %v", c.dir, c.name, err)
-			continue
-		}
-		slices.Sort(got.Paths)
-		want := wanted(t, c.start, c.pattern)
-		if got.Paths == nil || !slices.Equal(got.Paths, want) || got.Truncated || got.TimedOut || got.Partial {
-			t.Errorf("FindFiles(%q, %q) = %+v\nwant %q", c.dir, c.name, got, want)
-		}
-		if seen != nil {
-			seen(search{strings.TrimSpace(c.dir), strings.TrimSpace(c.name)}, c.pattern)
-		}
-	}
-	// the tree is as it was: nothing was run, nothing deleted
-	if got := wanted(t, root, "*"); !slices.Equal(got, before) {
-		t.Errorf("the tree changed:\n%q\nwas\n%q", got, before)
-	}
 }
 
 func notPlanted(t *testing.T, dirs ...string) {
@@ -375,12 +404,202 @@ func notPlanted(t *testing.T, dirs ...string) {
 	}
 }
 
-// --- limits and refusals --------------------------------------------------------------
+// hostileSearches puts every hostile value into each field.
+func hostileSearches(t *testing.T, f *fixture, id uint64, root string) {
+	t.Helper()
+	before := everything(t, root)
+	const folder = "it's \"here\"/$(touch " + planted + ")"
+	for _, dir := range []string{root + "/" + folder, "~/" + folder} {
+		wantRows(t, f, id, root, byName(dir, "deep"), folder+"/deep.dat")
+	}
+	wantRows(t, f, id, root, byName("~/; touch "+planted, "dat"), "; touch "+planted+"/`touch "+planted+"`.dat")
+	for _, v := range hostileValues {
+		for _, q := range []app.FileQuery{byName("~", v), with(func(q *app.FileQuery) { q.Name, q.Pattern = v, false })} {
+			got, err := f.svc.FindFiles(id, q)
+			if err != nil || got.Partial {
+				t.Errorf("name %q: %+v, %v", v, got, err)
+			}
+			for _, p := range paths(got) {
+				if !strings.Contains(filepath.Base(p), v) {
+					t.Errorf("name %q found %q", v, p)
+				}
+			}
+		}
+		// the text is found where it is written
+		wantRows(t, f, id, root, with(func(q *app.FileQuery) { q.Name, q.Content = "values", v }),
+			valueRows(v)...)
+		// as an expression it may be refused, but it stays an expression
+		_, err := f.svc.FindFiles(id, with(func(q *app.FileQuery) { q.Content, q.Regex = v, true }))
+		if err != nil && app.CodeOf(err) != app.CodeInvalid {
+			t.Errorf("expression %q: %v", v, err)
+		}
+		_, err = f.svc.FindFiles(id, with(func(q *app.FileQuery) { q.Ignore, q.Content = v, v }))
+		check(t, err)
+		_, err = f.svc.FindFiles(id, with(func(q *app.FileQuery) { q.Ignore = "/" + v }))
+		check(t, err)
+	}
+	// nothing was run, written or deleted
+	if got := everything(t, root); !slices.Equal(got, before) {
+		t.Errorf("the tree changed:\n%q\nwas\n%q", got, before)
+	}
+}
+
+// valueRows are the lines of the file of hostile values that hold v.
+func valueRows(v string) (out []string) {
+	for i, line := range hostileValues {
+		if strings.Contains(line, v) {
+			out = append(out, fmt.Sprintf("values:%d:%s", i+1, line))
+		}
+	}
+	return out
+}
+
+const metaText = `(a+b)*?{1}|^$.[x]\`
+
+// searchTree is what the options of a search are tried on. Beside it lies a
+// folder that only a link leads to.
+func searchTree(t *testing.T) string {
+	t.Helper()
+	base := t.TempDir()
+	root := base + "/ho me ф"
+	for name, content := range map[string]string{
+		"a.txt":     "Жук bug hello\nbugs a.b aXb\nbug again\n",
+		"Notes.TXT": "BUG upper\n",
+		"sub/b.txt": "one\n\t bug indented \t\n", "sub/deep/c.log": "bug\n", "sub/skip/z.txt": "bug\n",
+		".hidden/h.txt": "bug\n", ".env": "bug\n", "skip/y.txt": "bug\n", "[x]/in.txt": "bug\n", "n:12:x": "bug\n",
+		"a[1]": "meta " + metaText + " end\n", "a1": "(aab) meta x\n",
+		"st*r": "", "q?": "", "qz": "", "Ёж.txt": "ЖУК\n",
+		"k/big.log": "big " + strings.Repeat("x", 1<<20) + "\n", "k/bin.dat": "bin\x00\x01\n",
+		"../other/z.txt": "far\n",
+	} {
+		write(t, filepath.Join(root, name), content)
+	}
+	check(t, os.Symlink("../other", root+"/out-link"))
+	return root
+}
+
+// treeSearches runs the same table over a session of any kind. The home folder
+// of the machine is root. folds: its grep and find know upper and lower case of
+// letters outside ASCII.
+func treeSearches(t *testing.T, f *fixture, id uint64, root string, folds bool) {
+	t.Helper()
+	find := func(q app.FileQuery, want ...string) {
+		t.Helper()
+		wantRows(t, f, id, root, q, want...)
+	}
+	name := func(n string, change ...func(*app.FileQuery)) app.FileQuery {
+		q := byName("~", n)
+		for _, c := range change {
+			c(&q)
+		}
+		return q
+	}
+	hidden := func(q *app.FileQuery) { q.SkipHidden = true }
+	anyCase := func(q *app.FileQuery) { q.NameCase = false }
+	literal := func(q *app.FileQuery) { q.Pattern = false }
+	flat := func(q *app.FileQuery) { q.Recursive = false }
+	follow := func(q *app.FileQuery) { q.FollowLinks = true }
+	ignore := func(list string) func(*app.FileQuery) { return func(q *app.FileQuery) { q.Ignore = list } }
+
+	entries, err := os.ReadDir(root)
+	check(t, err)
+	var top []string
+	for _, e := range entries {
+		top = append(top, e.Name())
+	}
+	find(name("", flat), top...) // any name, one level, never the start itself
+
+	txt := []string{".hidden/h.txt", "[x]/in.txt", "a.txt", "skip/y.txt", "sub/b.txt", "sub/skip/z.txt", "Ёж.txt"}
+	without := func(gone ...string) (out []string) {
+		for _, p := range txt {
+			if !slices.Contains(gone, p) {
+				out = append(out, p)
+			}
+		}
+		return out
+	}
+	find(name("*.txt"), txt...)
+	find(name(".txt"), txt...) // a part of the name
+	find(name("*.txt", anyCase), append(without(), "Notes.TXT")...)
+	find(name("*.txt", hidden), without(".hidden/h.txt")...)
+	find(name("*.txt", ignore("skip:.hidden")), without(".hidden/h.txt", "skip/y.txt", "sub/skip/z.txt")...)
+	find(name("*.txt", ignore("s?i*")), without("skip/y.txt", "sub/skip/z.txt")...)
+	find(name("*.txt", ignore(root+"/sub/skip/")), without("sub/skip/z.txt")...)
+	find(name("*.txt", ignore(root+"/[x]")), without("[x]/in.txt")...) // a path is no pattern
+	find(with(func(q *app.FileQuery) { q.Dir, q.SkipHidden = "~/.hidden", true }), ".hidden/h.txt")
+	find(byName("~/sub/deep", "deep"))
+
+	find(name("a[1]"), "a1")
+	find(name("a[1]", literal), "a[1]")
+	find(name("*", literal), "st*r")
+	find(name("?", literal), "q?")
+	find(name("q?"), "q?", "qz")
+
+	find(name("z.txt"), "sub/skip/z.txt")
+	find(name("z.txt", follow), "out-link/z.txt", "sub/skip/z.txt")
+	find(name("out-link"), "out-link")
+
+	// contents: one row per line, the line trimmed
+	all := []string{".env:1:bug", ".hidden/h.txt:1:bug", "[x]/in.txt:1:bug", "n:12:x:1:bug", "skip/y.txt:1:bug",
+		"sub/b.txt:2:bug indented", "sub/deep/c.log:1:bug", "sub/skip/z.txt:1:bug",
+		"a.txt:1:Жук bug hello", "a.txt:2:bugs a.b aXb", "a.txt:3:bug again"}
+	find(containing("bug"), all...)
+	in := func(n, content string, change ...func(*app.FileQuery)) app.FileQuery {
+		q := name(n, change...)
+		q.Content = content
+		return q
+	}
+	words := func(q *app.FileQuery) { q.Words = true }
+	regex := func(q *app.FileQuery) { q.Regex = true }
+	noCase := func(q *app.FileQuery) { q.ContentCase = false }
+	first := func(q *app.FileQuery) { q.FirstHit = true }
+	find(in("", "bug", hidden, ignore("skip:[[]x]:sub")), append([]string{all[3]}, all[8:]...)...)
+	find(in("", metaText), "a[1]:1:meta "+metaText+" end")
+	find(in("a.txt", `^bug( a|s)`, regex), "a.txt:2:bugs a.b aXb", "a.txt:3:bug again")
+	find(in("a.txt", "bug", words), "a.txt:1:Жук bug hello", "a.txt:3:bug again")
+	find(in("a.txt", "bug", first), "a.txt:1:Жук bug hello")
+	find(in("Notes.TXT", "bug"))
+	find(in("Notes.TXT", "bug", noCase), "Notes.TXT:1:BUG upper")
+	find(in("", "bug", flat, func(q *app.FileQuery) { q.Dir = "~/sub" }), "sub/b.txt:2:bug indented")
+	find(in("z.txt", "far", follow), "out-link/z.txt:1:far")
+	find(in("", "Жук"), "a.txt:1:Жук bug hello") // as written, on any machine
+
+	got, err := f.svc.FindFiles(id, containing("big"))
+	check(t, err)
+	if len(got.Hits) != 1 || got.Hits[0].Path != root+"/k/big.log" || got.Hits[0].Line != 1 ||
+		len(got.Hits[0].Text) > app.MaxFindText || !strings.HasPrefix(got.Hits[0].Text, "big xxx") {
+		t.Errorf("a line of 1 MB: %.200q", fmt.Sprint(got))
+	}
+	got, err = f.svc.FindFiles(id, containing("bin"))
+	check(t, err)
+	if len(got.Hits) != 1 || got.Hits[0].Path != root+"/k/bin.dat" || got.Hits[0].Line > 1 || got.Partial {
+		t.Errorf("a binary file: %+v", got)
+	}
+
+	cyrName := name("ёж", anyCase)
+	cyr := []app.FileQuery{cyrName, in("", "жук", noCase), in("", "жук", noCase, words), in("", "Ж.к", regex)}
+	if !folds {
+		for _, q := range cyr {
+			wantFail(t, f, id, q, app.CodeUnsupported, noLocale)
+		}
+	} else {
+		find(cyr[0], "Ёж.txt")
+		find(cyr[1], "a.txt:1:Жук bug hello", "Ёж.txt:1:ЖУК")
+		find(cyr[2], "a.txt:1:Жук bug hello", "Ёж.txt:1:ЖУК")
+		find(cyr[3], "a.txt:1:Жук bug hello")
+	}
+
+	wantFail(t, f, id, in("", "(", regex), app.CodeInvalid, "content: grep: …")
+	wantFail(t, f, id, in("", "[z-", regex), app.CodeInvalid, "content: grep: …")
+}
+
+// --- limits and refusals ---------------------------------------------------
 
 func TestFindLimits(t *testing.T) {
 	t.Parallel()
-	if app.MaxFindResults != 1000 || app.MaxFindPath != 4096 || app.FindTimeout != 30*time.Second {
-		t.Errorf("limits = %d, %d, %v", app.MaxFindResults, app.MaxFindPath, app.FindTimeout)
+	got := []int{app.MaxFindResults, app.MaxFindPath, app.MaxFindText, app.MaxFindContent, app.MaxFindIgnore}
+	if !slices.Equal(got, []int{1000, 4096, 512, 1024, 32}) || app.FindTimeout != 30*time.Second {
+		t.Errorf("limits = %v, %v", got, app.FindTimeout)
 	}
 }
 
@@ -388,31 +607,49 @@ func TestFindLimits(t *testing.T) {
 // acceptable one is refused.
 func TestFindValidation(t *testing.T) {
 	t.Parallel()
-	srv := newFindServer(t, answers("", "", 0))
+	srv := newFindServer(t, answers(ran(""), "", 0))
 	f := newFixture(t)
 	id, _ := srv.sessionOn(f, "a")
 	long := "/" + strings.Repeat("d", 4095)
-	for _, c := range []struct{ dir, name, field string }{
-		{"", "x", "dir"}, {"   ", "x", "dir"}, {"sub", "x", "dir"}, {"./sub", "x", "dir"}, {"..", "x", "dir"},
-		{"~root", "x", "dir"}, {"~x/y", "x", "dir"}, {"$HOME", "x", "dir"}, {"-delete", "x", "dir"},
-		{"/a\nb", "x", "dir"}, {"/a\x00", "x", "dir"}, {"/a\rb", "x", "dir"}, {"/a\tb", "x", "dir"}, {"/a\x7f", "x", "dir"},
-		{long + "d", "x", "dir"},
-		{"/", "", "name"}, {"/", "  ", "name"}, {"/", "a/b", "name"}, {"/", "/", "name"}, {"/", "../x", "name"},
-		{"/", "a\nb", "name"}, {"/", "a\x00", "name"}, {"/", "a\x1bb", "name"},
-		{"/", strings.Repeat("n", 256), "name"}, {"/", strings.Repeat("ї", 128), "name"},
+	dir := func(v string) app.FileQuery { return byName(v, "x") }
+	name := func(v string) app.FileQuery { return byName("/", v) }
+	content := func(v string) app.FileQuery { return with(func(q *app.FileQuery) { q.Content = v }) }
+	ignore := func(v string) app.FileQuery { return with(func(q *app.FileQuery) { q.Ignore = v }) }
+	many := strings.Repeat("a:", 32)
+	for field, refused := range map[string][]app.FileQuery{
+		"dir": {dir(""), dir("   "), dir("sub"), dir("./sub"), dir(".."), dir("~root"), dir("~x/y"), dir("$HOME"),
+			dir("-delete"), dir("/a\nb"), dir("/a\x00"), dir("/a\rb"), dir("/a\tb"), dir("/a\x7f"), dir(long + "d")},
+		"name": {name("a/b"), name("/"), name("../x"), name("a\nb"), name("a\x00"), name("a\x1bb"),
+			name(strings.Repeat("n", 256)), name(strings.Repeat("ї", 128))},
+		"content": {content("a\nb"), content("a\x00"), content("a\tb"), content("a\rb"),
+			content(strings.Repeat("c", 1025)), content(strings.Repeat("ї", 513))},
+		"ignore": {ignore("a/b"), ignore("./x"), ignore("x/"), ignore("~/x"), ignore("ok:a\nb"), ignore("/a\x00"),
+			ignore(many + "a"), ignore(strings.Repeat("n", 256)), ignore(long + "d")},
 	} {
-		_, err := f.svc.FindFiles(id, c.dir, c.name)
-		if app.CodeOf(err) != app.CodeInvalid || !strings.Contains(err.Error(), "] "+c.field+": ") {
-			t.Errorf("FindFiles(%.20q, %.20q) = %v, want E_INVALID on %s", c.dir, c.name, err, c.field)
+		for _, q := range refused {
+			_, err := f.svc.FindFiles(id, q)
+			if app.CodeOf(err) != app.CodeInvalid || !strings.Contains(err.Error(), "] "+field+": ") {
+				t.Errorf("FindFiles(%.60q) = %v, want E_INVALID on %s", fmt.Sprint(q), err, field)
+			}
 		}
 	}
+	// a shell pattern cannot end in a lone backslash
+	for _, v := range []string{`foo\`, `\`, `a?\`, `a\\\`} {
+		wantFail(t, f, id, name(v), app.CodeInvalid, `name: must not end with \`)
+	}
+	wantFail(t, f, id, ignore("ok: a/b "), app.CodeInvalid, `ignore: "a/b" must be a folder name or a full path`)
 	if got := srv.commands(); len(got) != 0 {
 		t.Errorf("refused values reached the server: %d commands", len(got))
 	}
-	for _, c := range []search{{long, "x"}, {"/", strings.Repeat("n", 255)}, {"/", "-x"}, {"~/", "x"}} {
-		_, err := f.svc.FindFiles(id, c.dir, c.name)
+	for _, q := range []app.FileQuery{
+		dir(long), dir("~/"), name(""), name("  "), name(strings.Repeat("n", 255)), name("-x"),
+		content(strings.Repeat("c", 1024)), content("   "), content("a/b"),
+		ignore(many + ": :"), ignore(strings.Repeat("n", 255)), ignore(long + "/"),
+		name(`foo\\`), with(func(q *app.FileQuery) { q.Name, q.Pattern = `foo\`, false }),
+	} {
+		_, err := f.svc.FindFiles(id, q)
 		if err != nil {
-			t.Errorf("FindFiles(%.20q, %.20q): %v", c.dir, c.name, err)
+			t.Errorf("FindFiles(%.60q): %v", fmt.Sprint(q), err)
 		}
 	}
 }
@@ -420,109 +657,110 @@ func TestFindValidation(t *testing.T) {
 // Red if a search is started for a session that is not there or not connected.
 func TestFindNeedsAConnectedSession(t *testing.T) {
 	t.Parallel()
-	srv := newFindServer(t, answers("/x\n", "", 0))
+	srv := newFindServer(t, answers(ran("/x\n"), "", 0))
 	f := newFixture(t)
-	_, err := f.svc.FindFiles(999, "~", "x")
+	q := byName("~", "x")
+	_, err := f.svc.FindFiles(999, q)
 	wantCode(t, err, app.CodeNotFound)
 
 	asking := f.connect(f.add("asking", &sshtest.Server{Addr: srv.addr}))
-	_, err = f.svc.FindFiles(asking.ID, "~", "x")
+	_, err = f.svc.FindFiles(asking.ID, q)
 	wantCode(t, err, app.CodeNotConnected)
 
 	id, _ := srv.sessionOn(f, "a")
 	check(t, f.svc.CancelFindFiles(id)) // nothing runs
 	must(f.svc.Disconnect(id))(t)
 	eventually(t, "the session to close", func() bool { return f.info(id).State == "closed" })
-	_, err = f.svc.FindFiles(id, "~", "x")
+	_, err = f.svc.FindFiles(id, q)
 	wantCode(t, err, app.CodeNotConnected)
 }
 
-// --- SSH -------------------------------------------------------------------
+// --- what is sent ----------------------------------------------------------
 
-// Red if the script finds something else than asked, needs `timeout`, leaves a
-// value to the shell, or the command line holds anything of the user.
-func TestFindOverSSH(t *testing.T) {
+// Red if the lines on standard input differ from the query: the folder, the
+// flags, the expression, the pair of letters, ignored folders, the pattern.
+func TestFindSendsTheQuery(t *testing.T) {
 	t.Parallel()
+	var mu sync.Mutex
+	var in string
+	srv := newFindServer(t, func(_ context.Context, ch ssh.Channel, _ string) int {
+		b, _ := io.ReadAll(ch)
+		mu.Lock()
+		in = string(b)
+		mu.Unlock()
+		io.WriteString(ch, ran(""))
+		return 0
+	})
+	f := newFixture(t)
+	id, _ := srv.sessionOn(f, "a")
+	lines := func(l ...string) []string { return l }
 	for _, c := range []struct {
-		name, shell string // shell "" links each program to its own
-		timeout     bool
+		q                app.FileQuery
+		dir, flags, expr string
+		rest             []string // after the two letters
 	}{
-		{"sh", "", true},
-		{"sh without timeout", "", false},
-		{"dash", "dash", true},
-		{"dash without timeout", "dash", false},
-		{"busybox", "busybox", true}, // its shell always has its own timeout
+		{byName("/s", " notes "), "/s", "R", "", lines("n*notes*")},
+		{app.FileQuery{Dir: "  /s/ "}, "/s", "", "", lines("n*")},
+		{app.FileQuery{Dir: "/"}, "/", "", "", lines("n*")},
+		{app.FileQuery{Dir: "~/", Name: "x*", Recursive: true, FollowLinks: true, SkipHidden: true, Pattern: true},
+			"~", "RLhI", "", lines("nx*")},
+		{byName("/", "no?e"), "/", "R", "", lines("nno?e")},
+		{byName("/", "[n]o"), "/", "R", "", lines("n[n]o")},
+		{with(func(q *app.FileQuery) { q.Name, q.Pattern = `a*b?[c]\d`, false }), "~", "R", "",
+			lines(`n*a[*]b[?][[]c][\\]d*`)},
+		// every character that means something in an extended expression
+		{containing(` . [ \ ( ) * + ? { | ^ $ ] } - `), "~", "Rr", ` \. \[ \\ \( \) \* \+ \? \{ \| \^ \$ ] } - `, lines("n*")},
+		{with(func(q *app.FileQuery) {
+			q.Content, q.Regex, q.Words, q.FirstHit, q.ContentCase = `^a(b|c)+$`, true, true, true, false
+		}), "~", "Riw1", `^a(b|c)+$`, lines("n*")},
+		// options of an empty field say nothing
+		{app.FileQuery{Dir: "~", Content: "x", ContentCase: true}, "~", "r", "x", lines("n*")},
+		{app.FileQuery{Dir: "~", Words: true, Regex: true, FirstHit: true}, "~", "", "", lines("n*")},
+		// letters outside ASCII ask for a UTF-8 locale only where case or the
+		// expression depends on it
+		{with(func(q *app.FileQuery) { q.Name, q.NameCase = "Ёж", false }), "~", "RIu", "", lines("n*Ёж*")},
+		{byName("~", "Ёж"), "~", "R", "", lines("n*Ёж*")},
+		// ? and [ take one character, which only a locale counts right
+		{byName("~", "Фай?"), "~", "Ru", "", lines("nФай?")},
+		{byName("~", "Ф[а]йл"), "~", "Ru", "", lines("nФ[а]йл")},
+		{byName("~", "Фай*"), "~", "R", "", lines("nФай*")},
+		{byName("~", "a?[b]"), "~", "R", "", lines("na?[b]")},
+		{with(func(q *app.FileQuery) { q.Name, q.Pattern = "Фай?", false }), "~", "R", "", lines("n*Фай[?]*")},
+		// plain text is searched byte by byte, whatever the name asks of find
+		{with(func(q *app.FileQuery) { q.Name, q.NameCase, q.Content = "Ёж", false, "bug" }), "~", "RIur", "bug", lines("n*Ёж*")},
+		{containing("жук"), "~", "Rr", "жук", lines("n*")},
+		{with(func(q *app.FileQuery) { q.Content, q.ContentCase = "жук", false }), "~", "Riu", "жук", lines("n*")},
+		{with(func(q *app.FileQuery) { q.Content, q.Words = "жук", true }), "~", "Rwu", "жук", lines("n*")},
+		{with(func(q *app.FileQuery) { q.Content, q.Regex = "жук", true }), "~", "Ru", "жук", lines("n*")},
+		{with(func(q *app.FileQuery) { q.Content, q.ContentCase = "bug", false }), "~", "Rir", "bug", lines("n*")},
+		{with(func(q *app.FileQuery) { q.Ignore = ` node_modules :: s*: /proc/ :/srv/a[1]*?\b` }), "~", "R", "",
+			lines("inode_modules", "is*", "p/proc", `p/srv/a[[]1][*][?][\\]b`, "n*")},
 	} {
-		t.Run(c.name, func(t *testing.T) {
-			t.Parallel()
-			target := installed(t)
-			if c.shell != "" {
-				multi := target(c.shell)
-				target = func(name string) string {
-					if name == "sh" || c.shell == "busybox" {
-						return multi
-					}
-					return installed(t)(name)
-				}
-			}
-			// touch is there so that an injected command would work
-			names := []string{"sh", "find", "ls", "touch"}
-			if c.timeout {
-				names = append(names, "timeout")
-			}
-			bin := binDir(t, target, names...)
-			root, cwd := hostileTree(t), t.TempDir()
-			var mu sync.Mutex
-			var stdins []string
-			run := realShell(bin, root, cwd)
-			srv := newFindServer(t, func(ctx context.Context, ch ssh.Channel, command string) int {
-				return run(ctx, tap{ch, func(p []byte) {
-					mu.Lock()
-					defer mu.Unlock()
-					stdins = append(stdins, string(p))
-				}}, command)
-			})
-			f := newFixture(t)
-			id, _ := srv.sessionOn(f, "a")
-			var sent strings.Builder
-			searches(t, f, id, root, func(s search, pattern string) {
-				sent.WriteString(s.dir + "\n" + pattern + "\n")
-			})
-			notPlanted(t, root, cwd)
-
-			mu.Lock()
-			defer mu.Unlock()
-			if got := strings.Join(stdins, ""); got != sent.String() {
-				t.Errorf("standard input of the searches:\n%q\nwant\n%q", got, sent.String())
-			}
-			fixedCommand(t, srv.commands(), planted, root, "notes")
-		})
+		if _, err := f.svc.FindFiles(id, c.q); err != nil {
+			t.Errorf("%+v: %v", c.q, err)
+			continue
+		}
+		want := strings.Join(append([]string{c.dir, c.flags, c.expr, "Ж", "ж"}, c.rest...), "\n") + "\n"
+		mu.Lock()
+		if in != want {
+			t.Errorf("%+v sent\n%q\nwant\n%q", c.q, in, want)
+		}
+		mu.Unlock()
 	}
+	fixedCommand(t, srv.commands())
 }
 
-// tap sees what a command reads.
-type tap struct {
-	ssh.Channel
-	saw func([]byte)
-}
-
-func (c tap) Read(p []byte) (int, error) {
-	n, err := c.Channel.Read(p)
-	if n > 0 {
-		c.saw(p[:n])
-	}
-	return n, err
-}
-
-// fixedCommand: every search ran the same `sh -c '...'`, with no value in it.
+// fixedCommand: every search ran the same short `sh -c '...'` in one line that
+// any login shell passes on unchanged.
 func fixedCommand(t *testing.T, commands []string, values ...string) {
 	t.Helper()
 	if len(commands) == 0 {
 		t.Fatal("no command reached the server")
 	}
 	first := commands[0]
-	if !strings.HasPrefix(first, "sh -c '") || !strings.HasSuffix(first, "'") || strings.Count(first, "'") != 2 {
-		t.Errorf("command = %q, want sh -c with one quoted script", first)
+	if !strings.HasPrefix(first, "sh -c '") || !strings.HasSuffix(first, "'") || strings.Count(first, "'") != 2 ||
+		strings.ContainsAny(first, "!\\\n") || len(first) >= 4096 {
+		t.Errorf("command of %d bytes = %q, want sh -c with one quoted line without ! and \\", len(first), first)
 	}
 	for _, c := range commands {
 		if c != first {
@@ -534,6 +772,364 @@ func fixedCommand(t *testing.T, commands []string, values ...string) {
 			t.Errorf("the command holds %q: %q", v, first)
 		}
 	}
+}
+
+// --- a real shell, find and grep -------------------------------------------
+
+// toolbox is a PATH for the script: each program from the machine, or all of
+// them from one of its multi-call binaries.
+func toolbox(t *testing.T, shell string, timeout bool) string {
+	t.Helper()
+	target := installed(t)
+	if shell != "" {
+		multi := target(shell)
+		target = func(name string) string {
+			if name == "sh" || shell == "busybox" {
+				return multi
+			}
+			return installed(t)(name)
+		}
+	}
+	// touch is there so that an injected command would work
+	names := []string{"sh", "find", "ls", "grep", "cut", "env", "touch"}
+	if timeout {
+		names = append(names, "timeout")
+	}
+	return binDir(t, target, names...)
+}
+
+// folds tells whether the grep of bin knows the case of Cyrillic letters in a
+// UTF-8 locale of this machine.
+func folds(t *testing.T, bin string) bool {
+	t.Helper()
+	cmd := exec.Command(bin+"/sh", "-c", "echo Ж | grep -i -e ж")
+	cmd.Env = []string{"PATH=" + bin, "LC_ALL=C.UTF-8"}
+	return cmd.Run() == nil
+}
+
+// Red if the script finds something else than asked, needs `timeout`, leaves a
+// value to the shell, or the command line holds anything of the user. LC_ALL=C
+// on the server: the script has to find a UTF-8 locale itself.
+func TestFindOverSSH(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name, shell string // shell "" links each program to its own
+		timeout     bool
+	}{
+		{"sh", "", true},
+		{"sh without timeout", "", false},
+		{"dash", "dash", true},
+		{"busybox", "busybox", true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			bin := toolbox(t, c.shell, c.timeout)
+			tree, hostile, cwd := searchTree(t), hostileTree(t), t.TempDir()
+			serve := func(home string) (*fixture, *findServer, uint64) {
+				srv := newFindServer(t, realShell(bin, home, cwd))
+				f := newFixture(t)
+				id, _ := srv.sessionOn(f, "a")
+				return f, srv, id
+			}
+			f, _, id := serve(tree)
+			knows := folds(t, bin)
+			if c.shell != "busybox" && !knows {
+				t.Skip("no C.UTF-8 locale on this machine")
+			}
+			treeSearches(t, f, id, tree, knows)
+
+			f, srv, id := serve(hostile)
+			hostileSearches(t, f, id, hostile)
+			notPlanted(t, hostile, cwd)
+			fixedCommand(t, srv.commands(), planted, hostile, "notes")
+		})
+	}
+}
+
+// Red if a name with a line break in it makes the search read or list what is
+// not below the start folder.
+func TestFindNameWithALineBreak(t *testing.T) {
+	t.Parallel()
+	for _, shell := range []string{"", "busybox"} {
+		t.Run("shell "+shell, func(t *testing.T) {
+			t.Parallel()
+			outside := filepath.Join(t.TempDir(), "outside")
+			write(t, outside, "secret bug\n")
+			root := t.TempDir()
+			write(t, root+"/ok", "bug\n")
+			write(t, root+"/x\n"+outside, "bug\n") // a folder "x\n" that leads to the same path
+			bin := toolbox(t, shell, true)
+			srv := newFindServer(t, realShell(bin, root, root))
+			f := newFixture(t)
+			id, _ := srv.sessionOn(f, "a")
+			wantRows(t, f, id, root, containing("bug"), "ok:1:bug")
+			got := must(f.svc.FindFiles(id, byName("~", "o")))(t)
+			if r := rows(root, got); !slices.Equal(r, []string{"ok"}) {
+				t.Errorf("names: %q", r)
+			}
+		})
+	}
+}
+
+// Red if a pipe or an unreadable file holds a search in contents up, or is not
+// said.
+func TestFindContentOfSpecialFiles(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	write(t, root+"/ok", "bug\n")
+	check(t, syscall.Mkfifo(root+"/pipe", 0o600))
+	bin := toolbox(t, "", true)
+	srv := newFindServer(t, realShell(bin, root, root))
+	f := newFixture(t)
+	id, _ := srv.sessionOn(f, "a")
+	wantRows(t, f, id, root, containing("bug"), "ok:1:bug")
+	wantRows(t, f, id, root, byName("~", "pipe"), "pipe")
+	if os.Getuid() == 0 {
+		return
+	}
+	write(t, root+"/shut", "bug\n")
+	check(t, os.Chmod(root+"/shut", 0))
+	got := must(f.svc.FindFiles(id, containing("bug")))(t)
+	if !got.Partial || !slices.Equal(rows(root, got), []string{"ok:1:bug"}) {
+		t.Errorf("with a file that cannot be read: %+v", got)
+	}
+}
+
+// Red if a line that is not UTF-8 keeps plain text from being found, which a
+// grep does in a UTF-8 locale on musl: plain text is searched in the C locale,
+// expressions and whole words in that of the search, and find stays in it.
+func TestFindLinesThatAreNotUTF8(t *testing.T) {
+	t.Parallel()
+	for _, shell := range []string{"", "dash"} {
+		t.Run("shell "+shell, func(t *testing.T) {
+			t.Parallel()
+			bin := toolbox(t, shell, true)
+			if !folds(t, bin) {
+				t.Skip("no C.UTF-8 locale on this machine")
+			}
+			// the grep of the machine, telling in which locale each call ran
+			real, err := filepath.EvalSymlinks(bin + "/grep")
+			check(t, err)
+			check(t, os.Remove(bin+"/grep"))
+			script(t, bin+"/grep", `echo "$LC_ALL $*" >>"${0%/*}/log"; exec `+real+` "$@"`)
+			root := t.TempDir()
+			write(t, root+"/Ёж.txt", "\317\360 needle\n")
+			srv := newFindServer(t, realShell(bin, root, root))
+			f := newFixture(t)
+			id, _ := srv.sessionOn(f, "a")
+			// run returns the locales of the greps that took the text
+			run := func(q app.FileQuery) (app.FileSearchResult, []string) {
+				t.Helper()
+				write(t, bin+"/log", "")
+				got := must(f.svc.FindFiles(id, q))(t)
+				var locales []string
+				for _, call := range strings.Split(string(read(t, bin+"/log")), "\n") {
+					if locale, args, _ := strings.Cut(call, " "); strings.Contains(args, q.Content) {
+						locales = append(locales, locale)
+					}
+				}
+				return got, locales
+			}
+			for label, change := range map[string]func(*app.FileQuery){
+				"as written":   func(*app.FileQuery) {},
+				"any case":     func(q *app.FileQuery) { q.Content, q.ContentCase = "NEEDLE", false },
+				"first match":  func(q *app.FileQuery) { q.FirstHit = true },
+				"name by case": func(q *app.FileQuery) { q.Name, q.NameCase = "ёж", false },
+			} {
+				q := containing("needle")
+				change(&q)
+				got, locales := run(q)
+				if len(got.Hits) != 1 || got.Hits[0].Path != root+"/Ёж.txt" || got.Hits[0].Line != 1 ||
+					!strings.HasSuffix(got.Hits[0].Text, " needle") || got.Partial {
+					t.Errorf("%s: %+v", label, got)
+				}
+				// the trial, the list of files, the lines
+				if !slices.Equal(locales, []string{"C", "C", "C"}) {
+					t.Errorf("%s: grep ran in the locales %q, want C", label, locales)
+				}
+			}
+			for label, q := range map[string]app.FileQuery{
+				"expression":    with(func(q *app.FileQuery) { q.Content, q.Regex = "ne+dle", true }),
+				"whole words":   with(func(q *app.FileQuery) { q.Content, q.Words = "needle", true }),
+				"other letters": with(func(q *app.FileQuery) { q.Content, q.ContentCase = "жук", false }),
+			} {
+				if _, locales := run(q); len(locales) < 2 || slices.ContainsFunc(locales, func(l string) bool { return l != "C.UTF-8" }) {
+					t.Errorf("%s: grep ran in the locales %q, want C.UTF-8", label, locales)
+				}
+			}
+		})
+	}
+}
+
+// Red if the server's time limit does not reach the grep that find starts,
+// which goes on alone when find is ended.
+func TestFindTimeLimitReachesGrep(t *testing.T) {
+	t.Parallel()
+	bin := toolbox(t, "", false)
+	check(t, os.Remove(bin+"/grep"))
+	// a grep that does not come back, and limits of one second
+	script(t, bin+"/grep", `for a; do [ "$a" = -l ] && { echo $$ >"${0%/*}/pid"; exec /bin/sleep 20; }; done; `+
+		`exec `+installed(t)("grep")+` "$@"`)
+	script(t, bin+"/timeout", `[ "$1" = --foreground ] && shift; shift; exec `+installed(t)("timeout")+` --foreground 1 "$@"`)
+	root := t.TempDir()
+	write(t, root+"/ok", "bug\n")
+	srv := newFindServer(t, realShell(bin, root, root))
+	f := newFixture(t)
+	id, _ := srv.sessionOn(f, "a")
+	var got app.FileSearchResult
+	var err error
+	within(t, waitFor, "FindFiles", func() { got, err = f.svc.FindFiles(id, containing("bug")) })
+	check(t, err)
+	if r := rows(root, got); len(r) != 0 {
+		t.Errorf("got %q, want no rows", r)
+	}
+	pid := startedPid(t, bin+"/pid")
+	eventually(t, fmt.Sprintf("grep (process %d) to end", pid), func() bool { return syscall.Kill(pid, 0) != nil })
+}
+
+// Red if every file that matches starts a timeout: that of musl and busybox
+// systems leaves a process behind for a second, and many of them use up the
+// processes of an account, so that lines go missing.
+func TestFindStartsFewTimeouts(t *testing.T) {
+	t.Parallel()
+	bin := toolbox(t, "", false)
+	script(t, bin+"/timeout", `echo x >>"${0%/*}/timeouts"; exec `+installed(t)("timeout")+` "$@"`)
+	root := t.TempDir()
+	const files = 40
+	for i := range files {
+		write(t, fmt.Sprintf("%s/%02d", root, i), "bug\n")
+	}
+	srv := newFindServer(t, realShell(bin, root, root))
+	f := newFixture(t)
+	id, _ := srv.sessionOn(f, "a")
+	got, err := f.svc.FindFiles(id, containing("bug"))
+	check(t, err)
+	if len(got.Hits) != files {
+		t.Errorf("%d rows, want %d", len(got.Hits), files)
+	}
+	started, err := os.ReadFile(bin + "/timeouts")
+	check(t, err)
+	if n := strings.Count(string(started), "x"); n > 5 {
+		t.Errorf("timeout was started %d times for %d files", n, files)
+	}
+}
+
+// Red if a name loses its spaces or backslashes on the way, or a folder to
+// ignore takes a file of that name with it.
+func TestFindOddNamesAndIgnoredFiles(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	odd := []string{`back\slash`, " lead", "trail ", `end\`}
+	for _, name := range odd {
+		write(t, filepath.Join(root, name), "bug\n")
+	}
+	write(t, root+"/skip/in", "")
+	write(t, root+"/d/skip", "")
+	bin := toolbox(t, "", true)
+	srv := newFindServer(t, realShell(bin, root, root))
+	f := newFixture(t)
+	id, _ := srv.sessionOn(f, "a")
+	var lines []string
+	for _, name := range odd {
+		lines = append(lines, name+":1:bug")
+	}
+	wantRows(t, f, id, root, containing("bug"), lines...)
+	// a name and a path of a folder to ignore, each also that of a file
+	ignore := with(func(q *app.FileQuery) { q.Ignore = "skip:" + root + "/ lead" })
+	wantRows(t, f, id, root, ignore, append([]string{"d", "d/skip"}, odd...)...)
+}
+
+// Red if a loop of links, followed, keeps a search from ending.
+func TestFindLinkLoop(t *testing.T) {
+	t.Parallel()
+	for _, shell := range []string{"", "busybox"} {
+		t.Run("shell "+shell, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			write(t, root+"/d/want", "bug\n")
+			check(t, os.Symlink("..", root+"/d/up"))
+			bin := toolbox(t, shell, true)
+			srv := newFindServer(t, realShell(bin, root, root))
+			f := newFixture(t)
+			id, _ := srv.sessionOn(f, "a")
+			for _, q := range []app.FileQuery{byName("~", "want"), containing("bug")} {
+				q.FollowLinks = true
+				var got app.FileSearchResult
+				var err error
+				within(t, waitFor, "FindFiles", func() { got, err = f.svc.FindFiles(id, q) })
+				if err != nil || !got.Partial || !slices.Contains(paths(got), root+"/d/want") {
+					t.Errorf("%+v, %v", got, err)
+				}
+			}
+		})
+	}
+}
+
+// Red if a machine whose tools cannot do a search is given a wrong or empty
+// result instead of being told what is missing.
+func TestFindMissingAbilities(t *testing.T) {
+	t.Parallel()
+	setup := func(t *testing.T, name, body string) (*fixture, uint64, string) {
+		bin := toolbox(t, "", false)
+		check(t, os.Remove(bin+"/"+name))
+		if body != "" {
+			script(t, bin+"/"+name, strings.Replace(body, "REAL", installed(t)(name), 1))
+		}
+		root := t.TempDir()
+		write(t, root+"/Ёж.txt", "bug Жук\n")
+		srv := newFindServer(t, realShell(bin, root, root))
+		f := newFixture(t)
+		id, _ := srv.sessionOn(f, "a")
+		return f, id, root
+	}
+	firstHit := with(func(q *app.FileQuery) { q.Content, q.FirstHit = "bug", true })
+	const row = "Ёж.txt:1:bug Жук"
+	t.Run("a find without -mindepth", func(t *testing.T) {
+		t.Parallel()
+		f, id, _ := setup(t, "find", `echo 'find: unrecognized: -mindepth' >&2; exit 1`)
+		wantFail(t, f, id, byName("~", "x"), app.CodeUnsupported,
+			"the find of this machine cannot do this search: find: unrecognized: -mindepth")
+	})
+	t.Run("a grep without -m", func(t *testing.T) {
+		t.Parallel()
+		f, id, root := setup(t, "grep",
+			`for a; do [ "$a" = -m ] && { echo 'grep: unrecognized option: m' >&2; exit 2; }; done; exec REAL "$@"`)
+		wantFail(t, f, id, firstHit, app.CodeUnsupported,
+			"the grep of this machine cannot do this search: grep: unrecognized option: m")
+		wantRows(t, f, id, root, containing("bug"), row)
+	})
+	t.Run("no UTF-8 locale", func(t *testing.T) {
+		t.Parallel()
+		f, id, root := setup(t, "grep", `LC_ALL=C exec REAL "$@"`)
+		for _, q := range []app.FileQuery{
+			with(func(q *app.FileQuery) { q.Name, q.NameCase = "ёж", false }),
+			with(func(q *app.FileQuery) { q.Content, q.ContentCase = "жук", false }),
+			with(func(q *app.FileQuery) { q.Content, q.Words = "Жук", true }),
+			byName("~", "Ё?.txt"), byName("~", "Ё[ж].txt"),
+		} {
+			wantFail(t, f, id, q, app.CodeUnsupported, noLocale)
+		}
+		wantRows(t, f, id, root, containing("Жук"), row)
+		wantRows(t, f, id, root, with(func(q *app.FileQuery) { q.Content, q.ContentCase = "BUG", false }), row)
+		wantRows(t, f, id, root, byName("~", "Ёж"), "Ёж.txt")
+		wantRows(t, f, id, root, byName("~", "Ё*"), "Ёж.txt")
+	})
+	t.Run("no grep", func(t *testing.T) {
+		t.Parallel()
+		f, id, root := setup(t, "grep", "")
+		wantRows(t, f, id, root, byName("~", "txt"), "Ёж.txt")
+		wantFail(t, f, id, containing("bug"), app.CodeUnsupported,
+			"the grep of this machine cannot do this search: …")
+	})
+	t.Run("no find", func(t *testing.T) {
+		t.Parallel()
+		f, id, _ := setup(t, "find", "")
+		_, err := f.svc.FindFiles(id, byName("~", "x"))
+		wantCode(t, err, app.CodeUnsupported)
+		if err != nil && !strings.Contains(err.Error(), "find") {
+			t.Errorf("error %q does not say what is missing", err)
+		}
+	})
 }
 
 // Red if the server does not limit a search itself where it can, or its limit
@@ -548,122 +1144,155 @@ func TestFindTimeoutOnTheServer(t *testing.T) {
 		"limit passed, no result": {"exit 124", []string{}},
 		"arguments":               {`printf '%s\n' "$@" >"${0%/*}/args"; exec TIMEOUT "$@"`, []string{}},
 	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			target := installed(t)
-			bin := binDir(t, target, "sh", "find", "ls")
-			body := strings.Replace(c.timeout, "TIMEOUT", target("timeout"), 1)
-			script(t, filepath.Join(bin, "timeout"), body)
-			root := t.TempDir()
-			srv := newFindServer(t, realShell(bin, root, root))
-			f := newFixture(t)
-			id, _ := srv.sessionOn(f, "a")
-			got := must(f.svc.FindFiles(id, "~", "no-such-name"))(t)
-			timedOut := name != "arguments"
-			if !slices.Equal(got.Paths, c.paths) || got.TimedOut != timedOut || got.Truncated {
-				t.Errorf("got %+v, want paths %q, timedOut %v", got, c.paths, timedOut)
-			}
-			if name != "arguments" {
-				return
-			}
-			args := strings.Split(strings.TrimSpace(string(read(t, filepath.Join(bin, "args")))), "\n")
-			var limit int
-			for _, a := range args {
-				if n, err := strconv.Atoi(strings.TrimSuffix(a, "s")); err == nil && limit == 0 {
-					limit = n
+		for kind, q := range map[string]app.FileQuery{"names": byName("~", "no-such-name"), "contents": containing("x")} {
+			t.Run(name+", "+kind, func(t *testing.T) {
+				t.Parallel()
+				bin := toolbox(t, "", false)
+				script(t, filepath.Join(bin, "timeout"), strings.Replace(c.timeout, "TIMEOUT", installed(t)("timeout"), 1))
+				root := t.TempDir()
+				srv := newFindServer(t, realShell(bin, root, root))
+				f := newFixture(t)
+				id, _ := srv.sessionOn(f, "a")
+				got := must(f.svc.FindFiles(id, q))(t)
+				timedOut := name != "arguments"
+				if !slices.Equal(paths(got), c.paths) || got.TimedOut != timedOut || got.Truncated {
+					t.Errorf("got %+v, want paths %q, timedOut %v", got, c.paths, timedOut)
 				}
-			}
-			// FindTimeout and a few seconds more
-			if limit <= 30 || limit > 45 || !slices.Contains(args, "find") || !slices.Contains(args, "-print") {
-				t.Errorf("timeout got %q, want a limit just above 30 s around find", args)
-			}
-		})
-	}
-}
-
-// Red if a server without find, with or without `timeout`, is not named as
-// unsupported.
-func TestFindWithoutFind(t *testing.T) {
-	t.Parallel()
-	for _, names := range [][]string{{"sh", "ls"}, {"sh", "ls", "timeout"}} {
-		bin := binDir(t, installed(t), names...)
-		srv := newFindServer(t, realShell(bin, bin, bin))
-		f := newFixture(t)
-		id, _ := srv.sessionOn(f, "a")
-		_, err := f.svc.FindFiles(id, "~", "x")
-		wantCode(t, err, app.CodeUnsupported)
-		if err != nil && !strings.HasSuffix(err.Error(), "the server has no sh or no find: file search needs a POSIX system") {
-			t.Errorf("%v: %v", names, err)
+				if name != "arguments" {
+					return
+				}
+				args := strings.Split(strings.TrimSpace(string(read(t, filepath.Join(bin, "args")))), "\n")
+				var limit int
+				for _, a := range args {
+					if n, err := strconv.Atoi(strings.TrimSuffix(a, "s")); err == nil && limit == 0 {
+						limit = n
+					}
+				}
+				// FindTimeout and a few seconds more
+				if limit <= 30 || limit > 45 || !slices.Contains(args, "find") {
+					t.Errorf("timeout got %q, want a limit just above 30 s around find", args)
+				}
+			})
 		}
 	}
 }
 
-// Red if status and standard error are turned into another result.
-func TestFindServerResults(t *testing.T) {
+// --- what comes back -------------------------------------------------------
+
+func hit(path string, line int, text string) app.FileHit {
+	return app.FileHit{Path: path, Line: line, Text: text}
+}
+
+// Red if the lines of the script are read into another result.
+func TestFindReadsTheOutput(t *testing.T) {
 	t.Parallel()
-	for name, c := range map[string]struct {
-		stdout, stderr string
-		status         int
-		code           app.Code
-		message        string // the whole of it, after the code
-		paths          []string
-		partial        bool
+	only := func(p ...string) (out []app.FileHit) {
+		for _, path := range p {
+			out = append(out, hit(path, 0, ""))
+		}
+		return out
+	}
+	long := "/" + strings.Repeat("k", app.MaxFindPath-1)
+	for label, c := range map[string]struct {
+		content           bool
+		stdout, stderr    string
+		status            int
+		hits              []app.FileHit
+		partial, timedOut bool
 	}{
-		"nothing":                      {paths: []string{}},
-		"nothing but a warning":        {stderr: "bash: warning: setlocale: LC_ALL\n", paths: []string{}},
-		"nothing, a folder unreadable": {stdout: "\n", stderr: "find: '/c': Permission denied\n", status: 1, paths: []string{}, partial: true},
-		"status 1 alone":               {stdout: "\n", status: 1, paths: []string{}, partial: true},
-		"no script ran":                {stdout: "Welcome\n", stderr: "'sh' is not recognized\r\n", status: 1, code: app.CodeIO, message: "'sh' is not recognized"},
-		"no sh or find":                {status: 127, code: app.CodeUnsupported, message: "the server has no sh or no find: file search needs a POSIX system"},
-		"bad start folder": {stderr: "warning\nls: cannot access '/no/.': No such file or directory\n\n", status: 3,
-			code: app.CodeIO, message: "ls: cannot access '/no/.': No such file or directory"},
-		"another status":        {stderr: "first\nfind: last\n", status: 2, code: app.CodeIO, message: "find: last"},
-		"status only":           {status: 2, code: app.CodeIO, message: "find failed with status 2"},
-		"last of much noise":    {stderr: strings.Repeat("noise\n", 2000) + "find: last\n", status: 2, code: app.CodeIO, message: "find: last"},
-		"paths and status 1":    {stdout: "/a\n/b\n", stderr: "find: '/c': Permission denied\n", status: 1, paths: []string{"/a", "/b"}, partial: true},
-		"paths and status 2":    {stdout: "/a\n", status: 2, paths: []string{"/a"}, partial: true},
-		"paths and a warning":   {stdout: "/a\n", stderr: "warning\n", paths: []string{"/a"}},
-		"paths and status 127":  {stdout: "/a\n", status: 127, paths: []string{"/a"}, partial: true},
-		"other lines on stdout": {stdout: "Welcome to the server\n/a\nrelative/path\n./b\n  /indented\n\n/z\n", paths: []string{"/a", "/z"}},
-		"only other lines":      {stdout: "Welcome to the server\n", paths: []string{}},
-		"markup stays text":     {stdout: "/t/<img src=x onerror=alert(1)>\n/t/$(id)\n", paths: []string{"/t/<img src=x onerror=alert(1)>", "/t/$(id)"}},
-		"long lines are skipped": {
-			stdout: "/a\n/" + strings.Repeat("l", app.MaxFindPath) + "\n/" + strings.Repeat("k", app.MaxFindPath-1) + "\n" +
-				strings.Repeat("h", 1<<20) + "\n/z\n",
-			paths: []string{"/a", "/" + strings.Repeat("k", app.MaxFindPath-1), "/z"},
-		},
+		"nothing":        {stdout: ran("")},
+		"warnings":       {stdout: ran(""), stderr: "bash: warning: setlocale: LC_ALL\n"},
+		"login noise":    {stdout: "\n\nWelcome\n\n/early\n=124\n=sshdeck-find= \nno line end" + ran("/a\n"), hits: only("/a")},
+		"status 1":       {stdout: runs + "=1\n"},
+		"an error line":  {stdout: runs + "/a\nfind: '/c': Permission denied\n/b\n=1\n", hits: only("/a", "/b"), partial: true},
+		"other lines":    {stdout: ran("relative/path\n  /indented\n3:x\n/z\n"), hits: only("/z"), partial: true},
+		"any status":     {stdout: ran("/a\n"), status: 2, hits: only("/a")},
+		"no end line":    {stdout: runs + "/a\n", hits: only("/a"), partial: true},
+		"server's limit": {stdout: runs + "/a\n=124\n", hits: only("/a"), timedOut: true},
+		"markup":         {stdout: ran("/t/<img src=x onerror=alert(1)>\n/t/$(id)\n"), hits: only("/t/<img src=x onerror=alert(1)>", "/t/$(id)")},
+		"long lines": {stdout: ran("/a\n/" + strings.Repeat("l", app.MaxFindPath) + "\n" + long + "\n" +
+			strings.Repeat("h", 1<<20) + "\n/z\n"), hits: only("/a", long, "/z")},
+		// no piece of a line that is too long passes for a row, however the
+		// lines arrive
+		"long lines in pieces": {stdout: ran(strings.Repeat(strings.Repeat("/", 6000)+"\n", 200) + "/z\n"), hits: only("/z")},
+		"blocks of contents": {content: true,
+			stdout: ran("/a\n3: \t hello \t\n10:a:b:2:\n=\n/b\n=\n/c\nBinary file /c matches\n/etc\n=\n/d\n1:x\x01y\x1bz\n=\n"),
+			hits: []app.FileHit{hit("/a", 3, "hello"), hit("/a", 10, "a:b:2:"), hit("/b", 0, ""), hit("/c", 0, ""),
+				hit("/d", 1, "x y z")}},
+		"an error after a block": {content: true, stdout: runs + "/a\n1:x\n=\ngrep: /e: Permission denied\n=1\n",
+			hits: []app.FileHit{hit("/a", 1, "x")}, partial: true},
+		"a block cut off": {content: true, stdout: runs + "/a\n1:x\n", hits: []app.FileHit{hit("/a", 1, "x")}, partial: true},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Run(label, func(t *testing.T) {
 			t.Parallel()
 			srv := newFindServer(t, answers(c.stdout, c.stderr, c.status))
 			f := newFixture(t)
 			id, _ := srv.sessionOn(f, "a")
-			got, err := f.svc.FindFiles(id, "~", "x")
-			if c.code != "" {
-				wantCode(t, err, c.code)
-				if want := "[" + string(c.code) + "] " + c.message; err.Error() != want {
-					t.Errorf("error %q, want %q", err, want)
-				}
-				return
+			q := byName("~", "x")
+			if c.content {
+				q = containing("x")
 			}
-			check(t, err)
-			if got.Paths == nil || !slices.Equal(got.Paths, c.paths) || got.Partial != c.partial || got.Truncated || got.TimedOut {
-				t.Errorf("got %.300q partial=%v truncated=%v timedOut=%v", got.Paths, got.Partial, got.Truncated, got.TimedOut)
+			got := must(f.svc.FindFiles(id, q))(t)
+			if c.hits == nil {
+				c.hits = []app.FileHit{}
+			}
+			if got.Hits == nil || !slices.Equal(got.Hits, c.hits) || got.Partial != c.partial ||
+				got.TimedOut != c.timedOut || got.Truncated {
+				t.Errorf("got %.400q partial=%v truncated=%v timedOut=%v", fmt.Sprint(got.Hits), got.Partial, got.Truncated, got.TimedOut)
 			}
 		})
 	}
+	t.Run("a line that is not UTF-8", func(t *testing.T) {
+		t.Parallel()
+		srv := newFindServer(t, answers(ran("/a\n1:caf\xe9 x\n=\n"), "", 0))
+		f := newFixture(t)
+		id, _ := srv.sessionOn(f, "a")
+		got := must(f.svc.FindFiles(id, containing("x")))(t)
+		if len(got.Hits) != 1 || !utf8.ValidString(got.Hits[0].Text) || !strings.HasPrefix(got.Hits[0].Text, "caf") {
+			t.Errorf("got %q", fmt.Sprint(got.Hits))
+		}
+	})
 }
 
-// Red if what a server writes on standard error is kept without a bound.
-func TestFindBoundsStandardError(t *testing.T) {
+// Red if a script that did not get to the search passes for a result, or its
+// status is turned into another error.
+func TestFindDidNotRun(t *testing.T) {
 	t.Parallel()
-	srv := newFindServer(t, answers("", strings.Repeat("e", 1<<20), 2))
-	f := newFixture(t)
-	id, _ := srv.sessionOn(f, "a")
-	_, err := f.svc.FindFiles(id, "~", "x")
-	wantCode(t, err, app.CodeIO)
-	if err != nil && (len(err.Error()) > 4096+64 || !strings.Contains(err.Error(), "eeee")) {
-		t.Errorf("an error of %d bytes", len(err.Error()))
+	regex := with(func(q *app.FileQuery) { q.Content, q.Regex = "x", true })
+	for label, c := range map[string]struct {
+		q              app.FileQuery
+		stdout, stderr string
+		status         int
+		code           app.Code
+		message        string
+	}{
+		"cmd.exe":                     {stdout: "Welcome\n", stderr: "'sh' is not recognized\r\n", status: 1, code: app.CodeIO, message: "'sh' is not recognized"},
+		"empty lines of a start file": {stdout: "\n\n/etc/motd\n\n", stderr: "ls: no\n", status: 3, code: app.CodeIO, message: "ls: no"},
+		"status 0":                    {status: 0, code: app.CodeIO, message: "find failed with status 0"},
+		"status 2":                    {stderr: "first\nfind: last\n", status: 2, code: app.CodeIO, message: "find: last"},
+		"bad start folder":            {stderr: "warning\nls: cannot access '/no/.': No such file or directory\n\n", status: 3, code: app.CodeIO, message: "ls: cannot access '/no/.': No such file or directory"},
+		"find cannot":                 {stderr: "find: unknown predicate\n", status: 4, code: app.CodeUnsupported, message: "the find of this machine cannot do this search: find: unknown predicate"},
+		"bad expression":              {q: regex, stderr: "grep: Unmatched (\n", status: 5, code: app.CodeInvalid, message: "content: grep: Unmatched ("},
+		"grep cannot":                 {q: containing("x"), stderr: "grep: invalid option\n", status: 5, code: app.CodeUnsupported, message: "the grep of this machine cannot do this search: grep: invalid option"},
+		"no locale":                   {status: 6, code: app.CodeUnsupported, message: noLocale},
+		"no sh":                       {status: 127, code: app.CodeUnsupported, message: "the server has no sh or no find: file search needs a POSIX system"},
+		"last of much noise":          {stderr: strings.Repeat("noise\n", 2000) + "find: last\n", status: 2, code: app.CodeIO, message: "find: last"},
+		"noise without end":           {stderr: strings.Repeat("e", 1<<20), status: 2, code: app.CodeIO, message: "eeee…"},
+	} {
+		t.Run(label, func(t *testing.T) {
+			t.Parallel()
+			srv := newFindServer(t, answers(c.stdout, c.stderr, c.status))
+			f := newFixture(t)
+			id, _ := srv.sessionOn(f, "a")
+			if c.q.Dir == "" {
+				c.q = byName("~", "x")
+			}
+			wantFail(t, f, id, c.q, c.code, c.message)
+			_, err := f.svc.FindFiles(id, c.q)
+			if err != nil && len(err.Error()) > 4096+128 {
+				t.Errorf("an error of %d bytes", len(err.Error()))
+			}
+		})
 	}
 }
 
@@ -676,45 +1305,57 @@ func numbered(n int) []string {
 	return out
 }
 
-// Red if more than the limit is returned, the order changes, lines that arrive
-// in pieces are cut, or a command that never stops printing is not ended.
+// endless writes first and then line until the channel is gone.
+func endless(first, line string) execFunc {
+	return func(_ context.Context, ch ssh.Channel, _ string) int {
+		io.WriteString(ch, first)
+		for {
+			if _, err := io.WriteString(ch, line); err != nil {
+				return 1
+			}
+		}
+	}
+}
+
+// Red if more than the limit of rows is returned, the order changes, lines that
+// arrive in pieces are cut, or a command that never stops printing is not ended.
 func TestFindResultLimit(t *testing.T) {
 	t.Parallel()
 	lines := func(n int) string { return strings.Join(numbered(n), "\n") + "\n" }
-	for name, c := range map[string]struct {
+	found := func(n int) string { return "/a\n" + strings.Repeat("7:x\n", n) + "=\n" }
+	name, content := byName("~", "x"), containing("x")
+	for label, c := range map[string]struct {
+		q         app.FileQuery
 		run       execFunc
 		paths     []string
 		truncated bool
 	}{
-		"exactly the limit": {answers(lines(1000), "", 0), numbered(1000), false},
-		"one more":          {answers(lines(1001), "", 0), numbered(1001)[:1000], true},
-		// lines that are no results take no place
-		"among other lines": {answers(strings.Repeat("hello\n", 5)+lines(1000), "", 0), numbered(1000), false},
-		"in pieces": {func(_ context.Context, ch ssh.Channel, _ string) int {
-			for _, piece := range []string{"/on", "e/file\n/t", "wo", "\n"} {
+		"exactly the limit":           {name, answers(ran(lines(1000)), "", 0), numbered(1000), false},
+		"one more":                    {name, answers(ran(lines(1001)), "", 0), numbered(1001)[:1000], true},
+		"exactly the limit, of lines": {content, answers(ran(found(1000)), "", 0), slices.Repeat([]string{"/a"}, 1000), false},
+		"one line more":               {content, answers(ran(found(1001)), "", 0), slices.Repeat([]string{"/a"}, 1000), true},
+		"files without a line": {content, answers(ran(strings.Repeat("/a\n=\n", 1001)), "", 0),
+			slices.Repeat([]string{"/a"}, 1000), true},
+		"in pieces": {name, func(_ context.Context, ch ssh.Channel, _ string) int {
+			for _, piece := range []string{"\n=sshde", "ck-find=", "\n/on", "e/file\n/t", "wo", "\n=", "0\n"} {
 				io.WriteString(ch, piece)
 			}
 			return 0
 		}, []string{"/one/file", "/two"}, false},
-		"endless": {func(_ context.Context, ch ssh.Channel, _ string) int {
-			for {
-				if _, err := io.WriteString(ch, "/again\n"); err != nil {
-					return 1
-				}
-			}
-		}, slices.Repeat([]string{"/again"}, 1000), true},
+		"endless":          {name, endless(runs, "/a\n"), slices.Repeat([]string{"/a"}, 1000), true},
+		"endless contents": {content, endless(runs+"/a\n", "1:x\n"), slices.Repeat([]string{"/a"}, 1000), true},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Run(label, func(t *testing.T) {
 			t.Parallel()
 			srv := newFindServer(t, c.run)
 			f := newFixture(t)
 			id, _ := srv.sessionOn(f, "a")
 			var got app.FileSearchResult
 			var err error
-			within(t, waitFor, "FindFiles", func() { got, err = f.svc.FindFiles(id, "~", "x") })
+			within(t, waitFor, "FindFiles", func() { got, err = f.svc.FindFiles(id, c.q) })
 			check(t, err)
-			if !slices.Equal(got.Paths, c.paths) || got.Truncated != c.truncated || got.Partial || got.TimedOut {
-				t.Errorf("%d paths, truncated=%v partial=%v timedOut=%v", len(got.Paths), got.Truncated, got.Partial, got.TimedOut)
+			if !slices.Equal(paths(got), c.paths) || got.Truncated != c.truncated || got.Partial || got.TimedOut {
+				t.Errorf("%d rows, truncated=%v partial=%v timedOut=%v", len(got.Hits), got.Truncated, got.Partial, got.TimedOut)
 			}
 		})
 	}
@@ -724,12 +1365,12 @@ func TestFindResultLimit(t *testing.T) {
 // closes the shell of the tab.
 func TestFindLeavesTheSessionAlone(t *testing.T) {
 	t.Parallel()
-	srv := newFindServer(t, answers("/x\n", "find: denied\n", 1))
+	srv := newFindServer(t, answers(ran("/x\nfind: denied\n"), "", 1))
 	f := newFixture(t)
 	id, att := srv.sessionOn(f, "a")
 	before, events := f.info(id), f.ev.count()
-	for range 3 {
-		must(f.svc.FindFiles(id, "~", "x"))(t)
+	for _, q := range []app.FileQuery{byName("~", "x"), containing("x"), byName("~", "x")} {
+		must(f.svc.FindFiles(id, q))(t)
 	}
 	if f.ev.count() != events {
 		all, _ := f.ev.snapshot()
@@ -752,10 +1393,10 @@ type outcome struct {
 	err error
 }
 
-func (f *fixture) goFind(id uint64, name string) <-chan outcome {
+func (f *fixture) goFind(id uint64, q app.FileQuery) <-chan outcome {
 	done := make(chan outcome, 1)
 	go func() {
-		res, err := f.svc.FindFiles(id, "~", name)
+		res, err := f.svc.FindFiles(id, q)
 		done <- outcome{res, err}
 	}()
 	return done
@@ -793,48 +1434,55 @@ func TestFindStops(t *testing.T) {
 		"close":    func(f *fixture, id uint64) error { return f.svc.CloseSession(id) },
 		"shutdown": func(f *fixture, _ uint64) error { return f.svc.ServiceShutdown() },
 	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			started := make(chan struct{}, 4)
-			srv := newFindServer(t, held(started))
-			f := newFixture(t)
-			id, _ := srv.sessionOn(f, "a")
-			other, _ := srv.sessionOn(f, "b")
+		for kind, q := range bothKinds {
+			t.Run(name+", "+kind, func(t *testing.T) {
+				t.Parallel()
+				started := make(chan struct{}, 4)
+				srv := newFindServer(t, held(started))
+				f := newFixture(t)
+				id, _ := srv.sessionOn(f, "a")
+				other, _ := srv.sessionOn(f, "b")
 
-			done := f.goFind(id, "hang")
-			running(t, started, done)
-			_, err := f.svc.FindFiles(id, "~", "x")
-			wantCode(t, err, app.CodeBusy)
-			must(f.svc.FindFiles(other, "~", "x"))(t) // one per session, not one in all
+				done := f.goFind(id, q)
+				running(t, started, done)
+				_, err := f.svc.FindFiles(id, byName("~", "x"))
+				wantCode(t, err, app.CodeBusy)
+				must(f.svc.FindFiles(other, byName("~", "x")))(t) // one per session, not one in all
 
-			within(t, waitFor, name, func() { check(t, stop(f, id)) })
-			wantCode(t, ended(t, done).err, app.CodeCanceled)
-			srv.waitStopped(t, 2, name == "cancel") // closing the connection races the signal
-			if name != "cancel" {
-				return
-			}
-			check(t, f.svc.CancelFindFiles(id))
-			got := must(f.svc.FindFiles(id, "~", "x"))(t)
-			if !slices.Equal(got.Paths, []string{"/found/first"}) {
-				t.Errorf("after a cancel: %+v", got)
-			}
-		})
+				within(t, waitFor, name, func() { check(t, stop(f, id)) })
+				wantCode(t, ended(t, done).err, app.CodeCanceled)
+				srv.waitStopped(t, 2, name == "cancel") // closing the connection races the signal
+				if name != "cancel" {
+					return
+				}
+				check(t, f.svc.CancelFindFiles(id))
+				got := must(f.svc.FindFiles(id, byName("~", "x")))(t)
+				if !slices.Equal(paths(got), []string{"/found/first"}) {
+					t.Errorf("after a cancel: %+v", got)
+				}
+			})
+		}
 	}
 }
 
 // Red if a search outlives FindTimeout or loses what it had found.
 func TestFindTimesOut(t *testing.T) {
 	t.Parallel()
-	srv := newFindServer(t, held(make(chan struct{}, 1)))
-	f := newFixture(t)
-	app.SetFindTimeout(f.svc, time.Second)
-	id, _ := srv.sessionOn(f, "a")
-	o := ended(t, f.goFind(id, "hang"))
-	check(t, o.err)
-	if !o.res.TimedOut || o.res.Partial || o.res.Truncated || !slices.Equal(o.res.Paths, []string{"/found/first"}) {
-		t.Errorf("got %+v", o.res)
+	for kind, q := range bothKinds {
+		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
+			srv := newFindServer(t, held(make(chan struct{}, 1)))
+			f := newFixture(t)
+			app.SetFindTimeout(f.svc, time.Second)
+			id, _ := srv.sessionOn(f, "a")
+			o := ended(t, f.goFind(id, q))
+			check(t, o.err)
+			if !o.res.TimedOut || o.res.Truncated || !slices.Equal(paths(o.res), []string{"/found/first"}) {
+				t.Errorf("got %+v", o.res)
+			}
+			srv.waitStopped(t, 1, true)
+		})
 	}
-	srv.waitStopped(t, 1, true)
 }
 
 // Red if a lost connection passes for a result or a cancel.
@@ -855,7 +1503,7 @@ func TestFindConnectionLost(t *testing.T) {
 			srv := newFindServer(t, held(started))
 			f := newFixture(t)
 			id, _ := srv.sessionOn(f, "a")
-			done := f.goFind(id, "hang")
+			done := f.goFind(id, byName("~", "hang"))
 			running(t, started, done)
 			c.lose(t, f, srv, id)
 			o := ended(t, done)
@@ -871,7 +1519,7 @@ func TestFindConnectionLost(t *testing.T) {
 func TestFindRefusedChannel(t *testing.T) {
 	t.Parallel()
 	setup := func(t *testing.T, refuse int) (*fixture, *findServer, uint64, uint64, int) {
-		srv := newFindServer(t, answers("/x\n", "", 0))
+		srv := newFindServer(t, answers(ran("/x\n"), "", 0))
 		f := newFixture(t)
 		id, att := srv.sessionOn(f, "a")
 		var opens int
@@ -886,8 +1534,8 @@ func TestFindRefusedChannel(t *testing.T) {
 		t.Parallel()
 		f, srv, id, _, before := setup(t, 1)
 		start := time.Now()
-		got := must(f.svc.FindFiles(id, "~", "x"))(t)
-		if !slices.Equal(got.Paths, []string{"/x"}) || got.Partial {
+		got := must(f.svc.FindFiles(id, byName("~", "x")))(t)
+		if !slices.Equal(paths(got), []string{"/x"}) || got.Partial {
 			t.Errorf("got %+v", got)
 		}
 		if n, d := asked(srv, before), time.Since(start); n != 2 || d < 500*time.Millisecond {
@@ -898,7 +1546,7 @@ func TestFindRefusedChannel(t *testing.T) {
 		t.Parallel()
 		f, srv, id, att, before := setup(t, 100)
 		var err error
-		within(t, waitFor, "FindFiles", func() { _, err = f.svc.FindFiles(id, "~", "x") })
+		within(t, waitFor, "FindFiles", func() { _, err = f.svc.FindFiles(id, byName("~", "x")) })
 		wantCode(t, err, app.CodeIO)
 		if err != nil && (!strings.HasPrefix(err.Error(), "[E_IO] the server allows no further channel on this connection: ") ||
 			!strings.Contains(err.Error(), refusal)) {
@@ -913,7 +1561,7 @@ func TestFindRefusedChannel(t *testing.T) {
 	t.Run("canceled while waiting", func(t *testing.T) {
 		t.Parallel()
 		f, srv, id, _, before := setup(t, 100)
-		done := f.goFind(id, "x")
+		done := f.goFind(id, byName("~", "x"))
 		eventually(t, "the first refusal", func() bool { return asked(srv, before) > 0 })
 		check(t, f.svc.CancelFindFiles(id))
 		wantCode(t, ended(t, done).err, app.CodeCanceled)
@@ -941,7 +1589,7 @@ func badStartFolders(t *testing.T, f *fixture, id uint64, root string) {
 		bad[shut] = "shut"
 	}
 	for dir, named := range bad {
-		got, err := f.svc.FindFiles(id, dir, "notes")
+		got, err := f.svc.FindFiles(id, byName(dir, "notes"))
 		if app.CodeOf(err) != app.CodeIO || !strings.Contains(err.Error(), named) {
 			t.Errorf("FindFiles(%q) = %+v, %v; want E_IO naming %s", dir, got, err, named)
 		}
@@ -951,7 +1599,7 @@ func badStartFolders(t *testing.T, f *fixture, id uint64, root string) {
 // talkative is a login shell whose start files print on both streams.
 func talkative(run execFunc) execFunc {
 	return func(ctx context.Context, ch ssh.Channel, command string) int {
-		io.WriteString(ch, "Welcome to the server\nno line end")
+		io.WriteString(ch, "\n\nWelcome to the server\n\n/etc/motd\nno line end")
 		io.WriteString(ch.Stderr(), "bash: warning: setlocale: cannot change locale\n")
 		return run(ctx, ch, command)
 	}
@@ -961,22 +1609,23 @@ func talkative(run execFunc) execFunc {
 // its login shell prints is taken for a result or for trouble.
 func TestFindStartFolderOverSSH(t *testing.T) {
 	t.Parallel()
-	bin := binDir(t, installed(t), "sh", "find", "ls", "timeout")
+	bin := toolbox(t, "", true)
 	root := hostileTree(t)
 	srv := newFindServer(t, talkative(realShell(bin, root, root)))
 	f := newFixture(t)
 	id, _ := srv.sessionOn(f, "a")
 	badStartFolders(t, f, id, root)
-	got := must(f.svc.FindFiles(id, "~", "notes.txt"))(t)
-	if !slices.Equal(got.Paths, []string{root + "/notes.txt"}) || got.Partial {
+	got := must(f.svc.FindFiles(id, byName("~", "notes.txt")))(t)
+	if !slices.Equal(paths(got), []string{root + "/notes.txt"}) || got.Partial {
 		t.Errorf("with a talkative shell: %+v", got)
 	}
+	wantRows(t, f, id, root, with(func(q *app.FileQuery) { q.Name, q.Content = "values", "--help" }), "values:12:--help")
 	if os.Getuid() != 0 {
 		closed := filepath.Join(root, "closed")
 		check(t, os.Mkdir(closed, 0))
 		t.Cleanup(func() { os.Chmod(closed, 0o700) })
-		got = must(f.svc.FindFiles(id, "~", "no-such-name"))(t)
-		if got.Paths == nil || len(got.Paths) != 0 || !got.Partial {
+		got = must(f.svc.FindFiles(id, byName("~", "no-such-name")))(t)
+		if got.Hits == nil || len(got.Hits) != 0 || !got.Partial {
 			t.Errorf("no match and a folder that cannot be read: %+v", got)
 		}
 	}
@@ -993,22 +1642,17 @@ func linkedTree(t *testing.T) (home string) {
 	return base + "/home"
 }
 
-// linkedSearches: a link named as the start is followed, one met below is not.
+// linkedSearches: a link named as the start is followed, one met below only on
+// request. The start itself is no result.
 func linkedSearches(t *testing.T, f *fixture, id uint64, home string) {
 	t.Helper()
-	top := []string{home + "/want-link", home + "/want.txt"}
-	for dir, want := range map[string][]string{
-		"~":  top,
-		home: top,
-		// the start itself matches too
-		"~/want-link": {home + "/want-link", home + "/want-link/want-below"},
-	} {
-		got, err := f.svc.FindFiles(id, dir, "want*")
-		slices.Sort(got.Paths)
-		if err != nil || !slices.Equal(got.Paths, want) || got.Partial {
-			t.Errorf("FindFiles(%q) = %+v, %v; want %q", dir, got, err, want)
-		}
+	for _, dir := range []string{"~", home} {
+		wantRows(t, f, id, home, byName(dir, "want*"), "want-link", "want.txt")
 	}
+	wantRows(t, f, id, home, byName("~/want-link", "want*"), "want-link/want-below")
+	all := byName("~", "want*")
+	all.FollowLinks = true
+	wantRows(t, f, id, home, all, "want-link", "want.txt", "want-link/want-below")
 }
 
 // Red if any of the ways the script runs find does not follow a linked start.
@@ -1021,7 +1665,7 @@ func TestFindLinkedFolderOverSSH(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			bin := binDir(t, installed(t), "sh", "find", "ls")
+			bin := toolbox(t, "", false)
 			if timeout != "" {
 				script(t, filepath.Join(bin, "timeout"), strings.Replace(timeout, "TIMEOUT", installed(t)("timeout"), 1))
 			}
@@ -1034,24 +1678,34 @@ func TestFindLinkedFolderOverSSH(t *testing.T) {
 	}
 }
 
+// stays stands in for find: it answers the trial run, leaves its process id and
+// does not end.
+const stays = `[ "$2" = /dev/null ] && exit 0; echo /found/first; echo $$ >"${0%/*}/new"; ` +
+	`/bin/mv "${0%/*}/new" "${0%/*}/pid"; exec /usr/bin/tail -f /dev/null >/dev/null 2>&1`
+
 // Red if a cancel leaves find running on a server whose login shell stays the
 // parent of the script and which signals the process group, as sshd does.
 func TestFindEndsUnderAStayingLoginShell(t *testing.T) {
 	t.Parallel()
-	bin := binDir(t, installed(t), "sh", "ls", "timeout")
-	script(t, filepath.Join(bin, "find"),
-		`echo $$ >"${0%/*}/new"; /bin/mv "${0%/*}/new" "${0%/*}/pid"; exec /usr/bin/tail -f /dev/null >/dev/null 2>&1`)
-	run := realShell(bin, bin, bin)
-	srv := newFindServer(t, func(ctx context.Context, ch ssh.Channel, command string) int {
-		return run(ctx, ch, command+"\nexit $?") // something left to do: the shell stays
-	})
-	f := newFixture(t)
-	id, _ := srv.sessionOn(f, "a")
-	done := f.goFind(id, "x")
-	pid := startedPid(t, filepath.Join(bin, "pid"))
-	check(t, f.svc.CancelFindFiles(id))
-	wantCode(t, ended(t, done).err, app.CodeCanceled)
-	eventually(t, fmt.Sprintf("find (process %d) to end", pid), func() bool { return syscall.Kill(pid, 0) != nil })
+	for kind, q := range bothKinds {
+		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
+			bin := toolbox(t, "", true)
+			check(t, os.Remove(bin+"/find"))
+			script(t, filepath.Join(bin, "find"), stays)
+			run := realShell(bin, bin, bin)
+			srv := newFindServer(t, func(ctx context.Context, ch ssh.Channel, command string) int {
+				return run(ctx, ch, command+"\nexit $?") // something left to do: the shell stays
+			})
+			f := newFixture(t)
+			id, _ := srv.sessionOn(f, "a")
+			done := f.goFind(id, q)
+			pid := startedPid(t, filepath.Join(bin, "pid"))
+			check(t, f.svc.CancelFindFiles(id))
+			wantCode(t, ended(t, done).err, app.CodeCanceled)
+			eventually(t, fmt.Sprintf("find (process %d) to end", pid), func() bool { return syscall.Kill(pid, 0) != nil })
+		})
+	}
 }
 
 // startedPid waits for a stand-in find to leave its process id in path. The
@@ -1092,11 +1746,20 @@ func local(t *testing.T, home string) (*fixture, uint64) {
 	return f, info.ID
 }
 
-// Red if the local search finds something else than asked or runs a shell.
+// Red if the local search finds something else than the same search on a
+// server, or runs anything of the user.
 func TestFindLocal(t *testing.T) {
+	if !folds(t, toolbox(t, "", false)) {
+		t.Skip("no C.UTF-8 locale on this machine")
+	}
+	t.Setenv("LC_ALL", "C")
+	tree := searchTree(t)
+	f, id := local(t, tree)
+	treeSearches(t, f, id, tree, true)
+
 	root := hostileTree(t)
-	f, id := local(t, root)
-	searches(t, f, id, root, nil)
+	f, id = local(t, root)
+	hostileSearches(t, f, id, root)
 	cwd, err := os.Getwd()
 	check(t, err)
 	notPlanted(t, root)
@@ -1109,133 +1772,127 @@ func TestFindLocal(t *testing.T) {
 		closed := filepath.Join(root, "closed")
 		check(t, os.Mkdir(closed, 0))
 		t.Cleanup(func() { os.Chmod(closed, 0o700) })
-		got := must(f.svc.FindFiles(id, "~", "notes.txt"))(t)
-		if !got.Partial || !slices.Equal(got.Paths, []string{filepath.Join(root, "notes.txt")}) {
+		got := must(f.svc.FindFiles(id, byName("~", "notes.txt")))(t)
+		if !got.Partial || !slices.Equal(paths(got), []string{filepath.Join(root, "notes.txt")}) {
 			t.Errorf("with a folder that cannot be read: %+v", got)
 		}
 	}
 }
 
-// fakeFind makes find the given script; ${0%/*} in it is a folder of its own.
-func fakeFind(t *testing.T, body string) (dir string) {
+// fakeTools is a PATH of this process with the tools of the machine and the
+// given script as find; ${0%/*} in it is that folder.
+func fakeTools(t *testing.T, find string) (bin string) {
 	t.Helper()
-	dir = t.TempDir()
-	script(t, filepath.Join(dir, "find"), body)
-	t.Setenv("PATH", dir)
-	return dir
+	bin = toolbox(t, "", false)
+	check(t, os.Remove(bin+"/find"))
+	script(t, bin+"/find", find)
+	t.Setenv("PATH", bin)
+	return bin
 }
 
-// Red if find gets other arguments than the folder and the pattern as they
-// are, or its output, status and errors are read in another way than over SSH.
-func TestFindLocalRunsFind(t *testing.T) {
+// Red if the local search hands find other values than the query holds, reads
+// its output in another way than over SSH, or does not say what is missing.
+func TestFindLocalRunsTheScript(t *testing.T) {
 	home := t.TempDir()
 	f, id := local(t, home)
-	bin := fakeFind(t, "")
-	run := func(body, dir, name string) (app.FileSearchResult, error) {
-		script(t, filepath.Join(bin, "find"), body)
+	bin := fakeTools(t, "")
+	run := func(body string, q app.FileQuery) (app.FileSearchResult, error) {
+		// the trial run on /dev/null passes
+		script(t, bin+"/find", `[ "$2" = /dev/null ] && exit 0`+"\n"+body)
 		var res app.FileSearchResult
 		var err error
-		within(t, waitFor, "FindFiles", func() { res, err = f.svc.FindFiles(id, dir, name) })
+		within(t, waitFor, "FindFiles", func() { res, err = f.svc.FindFiles(id, q) })
 		return res, err
 	}
 	odd := filepath.Join(t.TempDir(), "$(x)")
 	check(t, os.Mkdir(odd, 0o700))
 	check(t, os.Mkdir(filepath.Join(home, "su b"), 0o700))
-	for _, c := range []struct{ dir, name, argv string }{
-		{"~", "a b;$(x)", "-H\n" + home + "\n-name\n*a b;$(x)*\n-print\n"},
-		{"~/su b", "-delete", "-H\n" + home + "/su b\n-name\n*-delete*\n-print\n"},
-		{odd, "*.go", "-H\n" + odd + "\n-name\n*.go\n-print\n"},
+	for _, c := range []struct{ dir, name, start, pattern string }{
+		{"~", "a b;$(x)", home, "*a b;$(x)*"},
+		{"~/su b", "-delete", home + "/su b", "*-delete*"},
+		{odd, "*.go", odd, "*.go"},
 	} {
-		_, err := run(`printf '%s\n' "$@" >"${0%/*}/argv"`, c.dir, c.name)
+		_, err := run(`printf '%s\n' "$@" >"${0%/*}/argv"`, byName(c.dir, c.name))
 		check(t, err)
-		if got := string(read(t, filepath.Join(bin, "argv"))); got != c.argv {
-			t.Errorf("find %q, want %q", got, c.argv)
+		got := string(read(t, bin+"/argv"))
+		if !strings.HasPrefix(got, "-H\n"+c.start+"\n-mindepth\n1\n") ||
+			!strings.HasSuffix(got, "\n(\n-name\n"+c.pattern+"\n)\n-print\n") {
+			t.Errorf("find %q, want the folder %q and the name %q", got, c.start, c.pattern)
 		}
 	}
 
 	// find is not asked about a folder that is not there
-	check(t, os.Remove(filepath.Join(bin, "argv")))
-	_, err := run(`echo >"${0%/*}/argv"`, odd+"/no", "x")
+	check(t, os.Remove(bin+"/argv"))
+	_, err := run(`echo >"${0%/*}/argv"`, byName(odd+"/no", "x"))
 	wantCode(t, err, app.CodeIO)
-	if _, err := os.Stat(filepath.Join(bin, "argv")); err == nil {
+	if _, err := os.Stat(bin + "/argv"); err == nil {
 		t.Error("find ran for a missing folder")
 	}
-	got, err := run("echo 'find: denied' >&2; exit 1", "~", "x")
+	write(t, bin+"/out", "/a\n/"+strings.Repeat("l", app.MaxFindPath)+"\n/z\n")
+	for label, c := range map[string]struct {
+		body    string
+		rows    int
+		partial bool
+	}{
+		"an error":          {"echo 'find: denied' >&2; exit 1", 0, true},
+		"a status alone":    {"echo /a; exit 2", 1, false},
+		"another line":      {"echo noise; echo /a", 1, true},
+		"exactly the limit": {"exec /usr/bin/seq -f /f/%g 1000", 1000, false},
+		"a long line":       {`exec /bin/cat "${0%/*}/out"`, 2, true},
+	} {
+		got, err := run(c.body, byName("~", "x"))
+		check(t, err)
+		if len(got.Hits) != c.rows || got.Truncated || label != "a long line" && got.Partial != c.partial {
+			t.Errorf("%s: %d rows, partial=%v truncated=%v", label, len(got.Hits), got.Partial, got.Truncated)
+		}
+	}
+	got, err := run("exec /usr/bin/yes /f", byName("~", "x"))
 	check(t, err)
-	if !got.Partial || got.Paths == nil || len(got.Paths) != 0 {
-		t.Errorf("status 1 without paths: %+v", got)
-	}
-	got, err = run("echo warning >&2; echo noise; echo /a", "~", "x")
-	check(t, err)
-	if got.Partial || !slices.Equal(got.Paths, []string{"/a"}) {
-		t.Errorf("a warning and another line: %+v", got)
-	}
-	_, err = run("echo first >&2; echo 'find: last' >&2; exit 2", "~", "x")
-	wantCode(t, err, app.CodeIO)
-	if err != nil && err.Error() != "[E_IO] find: last" {
-		t.Errorf("error %q", err)
-	}
-	_, err = run("exit 3", "~", "x")
-	wantCode(t, err, app.CodeIO)
-	if err != nil && err.Error() != "[E_IO] find failed with status 3" {
-		t.Errorf("error %q", err)
-	}
-	got, err = run("echo /a; exit 1", "~", "x")
-	check(t, err)
-	if !got.Partial || !slices.Equal(got.Paths, []string{"/a"}) {
-		t.Errorf("paths and a status: %+v", got)
-	}
-	got, err = run("exec /usr/bin/seq -f /f/%g 1000", "~", "x")
-	check(t, err)
-	if got.Truncated || len(got.Paths) != 1000 || got.Paths[999] != "/f/1000" {
-		t.Errorf("exactly the limit: %d paths, truncated=%v", len(got.Paths), got.Truncated)
-	}
-	got, err = run("exec /usr/bin/yes /f", "~", "x")
-	check(t, err)
-	if !got.Truncated || got.Partial || len(got.Paths) != 1000 {
-		t.Errorf("endless: %d paths, truncated=%v partial=%v", len(got.Paths), got.Truncated, got.Partial)
-	}
-	write(t, filepath.Join(bin, "out"), "/a\n/"+strings.Repeat("l", app.MaxFindPath)+"\n/z\n")
-	got, err = run(`exec /bin/cat "${0%/*}/out"`, "~", "x")
-	check(t, err)
-	if !slices.Equal(got.Paths, []string{"/a", "/z"}) {
-		t.Errorf("a long line: %.100q", got.Paths)
+	if !got.Truncated || got.Partial || len(got.Hits) != 1000 {
+		t.Errorf("endless: %d rows, truncated=%v partial=%v", len(got.Hits), got.Truncated, got.Partial)
 	}
 
-	check(t, os.Remove(filepath.Join(bin, "find")))
-	_, err = f.svc.FindFiles(id, "~", "x")
-	wantCode(t, err, app.CodeUnsupported)
+	script(t, bin+"/find", "echo 'find: unrecognized: -mindepth' >&2; exit 1")
+	wantFail(t, f, id, byName("~", "x"), app.CodeUnsupported,
+		"the find of this machine cannot do this search: find: unrecognized: -mindepth")
+	for _, gone := range []string{"find", "sh"} {
+		check(t, os.Remove(bin+"/"+gone))
+		_, err = f.svc.FindFiles(id, byName("~", "x"))
+		wantCode(t, err, app.CodeUnsupported)
+	}
 }
 
 // Red if cancel, closing the tab, the end of the app or FindTimeout leaves the
-// local find alive.
+// local find, a grandchild of the app, alive.
 func TestFindLocalStops(t *testing.T) {
-	for _, name := range []string{"cancel", "close", "shutdown", "timeout"} {
-		t.Run(name, func(t *testing.T) {
-			f, id := local(t, t.TempDir())
-			if name == "timeout" {
-				app.SetFindTimeout(f.svc, time.Second)
-			}
-			bin := fakeFind(t, `echo /found/first; echo $$ >"${0%/*}/new"; /bin/mv "${0%/*}/new" "${0%/*}/pid"; exec /usr/bin/tail -f /dev/null >/dev/null 2>&1`)
-			done := f.goFind(id, "x")
-			pid := startedPid(t, filepath.Join(bin, "pid"))
-			switch name {
-			case "cancel":
-				_, err := f.svc.FindFiles(id, "~", "x")
-				wantCode(t, err, app.CodeBusy)
-				check(t, f.svc.CancelFindFiles(id))
-			case "close":
-				check(t, f.svc.CloseSession(id))
-			case "shutdown":
-				check(t, f.svc.ServiceShutdown())
-			}
-			o := ended(t, done)
-			if name != "timeout" {
-				wantCode(t, o.err, app.CodeCanceled)
-			} else if o.err != nil || !o.res.TimedOut || !slices.Equal(o.res.Paths, []string{"/found/first"}) {
-				t.Errorf("got %+v, %v", o.res, o.err)
-			}
-			eventually(t, fmt.Sprintf("process %d to end", pid), func() bool { return syscall.Kill(pid, 0) != nil })
-		})
+	for kind, q := range bothKinds {
+		for _, name := range []string{"cancel", "close", "shutdown", "timeout"} {
+			t.Run(name+", "+kind, func(t *testing.T) {
+				f, id := local(t, t.TempDir())
+				if name == "timeout" {
+					app.SetFindTimeout(f.svc, time.Second)
+				}
+				bin := fakeTools(t, stays)
+				done := f.goFind(id, q)
+				pid := startedPid(t, filepath.Join(bin, "pid"))
+				switch name {
+				case "cancel":
+					_, err := f.svc.FindFiles(id, q)
+					wantCode(t, err, app.CodeBusy)
+					check(t, f.svc.CancelFindFiles(id))
+				case "close":
+					check(t, f.svc.CloseSession(id))
+				case "shutdown":
+					check(t, f.svc.ServiceShutdown())
+				}
+				o := ended(t, done)
+				if name != "timeout" {
+					wantCode(t, o.err, app.CodeCanceled)
+				} else if o.err != nil || !o.res.TimedOut || !slices.Equal(paths(o.res), []string{"/found/first"}) {
+					t.Errorf("got %+v, %v", o.res, o.err)
+				}
+				eventually(t, fmt.Sprintf("process %d to end", pid), func() bool { return syscall.Kill(pid, 0) != nil })
+			})
+		}
 	}
 }

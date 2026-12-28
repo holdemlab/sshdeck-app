@@ -27,7 +27,10 @@ export function FindFilesDialog({ c, state, dialog }) {
     setFound(null);
     setError(null);
     try {
-      setFound(await c.api.findFiles(id, form.dir, form.name));
+      setFound(await c.api.findFiles(id, {
+        dir: form.dir, name: form.name, ignore: '', recursive: true, followLinks: false, pattern: true,
+        nameCase: true, skipHidden: false, content: '', words: false, regex: false, contentCase: true, firstHit: false,
+      }));
     } catch (err) {
       if (err.code !== 'E_CANCELED') setError(err);
     } finally {
@@ -40,8 +43,8 @@ export function FindFilesDialog({ c, state, dialog }) {
   const refused = (field) => (error?.code === 'E_INVALID' && error.message.startsWith(`${field}: `)
     ? { 'aria-invalid': 'true' } : {});
   const status = busy ? [t('files.searching')] : found ? [
-    found.truncated ? t('files.truncated', found.paths.length)
-      : found.paths.length ? t('files.found', found.paths.length) : t('files.none'),
+    found.truncated ? t('files.truncated', found.hits.length)
+      : found.hits.length ? t('files.found', found.hits.length) : t('files.none'),
     found.timedOut && t('files.timedOut', TIMEOUT_SECONDS),
     found.partial && t('files.partial'),
   ].filter(Boolean) : [];
@@ -58,7 +61,7 @@ export function FindFilesDialog({ c, state, dialog }) {
       ${error && html`<p class="form-error" role="alert" data-testid="form-error">${c.describe(error)}</p>`}
       <div role="status" data-testid="ff-status">${status.map((line) => html`<p key=${line}>${line}</p>`)}</div>
       <ul class="ff-results" data-testid="ff-results">
-        ${found?.paths.map((path, i) => html`<li key=${i} data-testid="ff-row">${path}</li>`)}
+        ${found?.hits.map((hit, i) => html`<li key=${i} data-testid="ff-row">${hit.path}</li>`)}
       </ul>
     <//>`;
 }

@@ -4,89 +4,192 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"errors"
 	"fmt"
-	"io"
-	"net"
-	"os"
-	"os/exec"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
-
-	"golang.org/x/crypto/ssh"
+	"unicode/utf8"
 
 	"github.com/holdemlab/sshdeck-core/session"
 )
 
 const (
-	MaxFindResults = 1000
-	MaxFindPath    = 4096 // bytes of one result
+	MaxFindResults = 1000 // rows
+	MaxFindPath    = 4096 // bytes of one path and of one output line
+	MaxFindText    = 512  // bytes of one matching line, with its number
+	MaxFindContent = 1024 // bytes of the content field
+	MaxFindIgnore  = 32   // entries
 	FindTimeout    = 30 * time.Second
 
 	maxFindName   = 255
 	maxFindStderr = 4096
-	findRetry     = time.Second // a server may still hold the channel of a canceled search
+
+	findSign = "=sshdeck-find=" // the script prints it when the search starts
 )
 
-// findCommand is what every search over SSH runs. The folder and the pattern
-// arrive on standard input, so nothing of the user is part of it. Where the
-// server has `timeout`, it ends find a little after FindTimeout even if it
-// ignores the signal of a cancel. --foreground keeps find in the process group
-// that the signal goes to, also under a login shell that stays around. One
-// line without ' ! or \ : login shells such as csh and fish pass it on unchanged.
-// Status 3 is a start folder that cannot be searched; -H follows a linked one,
-// and no link below it. The two line ends finish a line that a login shell left
-// open and leave an empty one: the sign that the script ran.
-const findCommand = `sh -c 'IFS= read -r d || exit 2; IFS= read -r n || exit 2; ` +
+// findScript is what every search runs. Standard input holds, a line each: the
+// folder, the flags, the expression for the contents, a letter outside ASCII in
+// upper and lower case, the ignored names (i) and paths (p) and the name
+// pattern (n). The values are only used quoted, behind an operator that takes
+// one operand.
+//
+// Status 3 is a start folder that cannot be searched, 4 a find and 5 a grep
+// that cannot do this search, 6 no UTF-8 locale where one is needed. Names with
+// a line break are left out first: their second half would pass for another
+// path. A line end finishes a line that a login shell left open; then findSign
+// says that the search runs. Where there is `timeout`, it ends find and the
+// greps it starts a little after FindTimeout even if the server ignores the
+// signal of a cancel; --foreground keeps them in the process group that the
+// signal goes to, also under a login shell that stays around. The grep for the
+// lines goes without: that of musl and busybox systems leaves a process behind
+// for a second, here one for every file. With the flag r, plain text, grep
+// compares bytes (LC_ALL=C): musl stops at bytes that are not UTF-8.
+const findScript = `IFS= read -r d || exit 2; IFS= read -r o || exit 2; IFS= read -r c || exit 2; ` +
+	`IFS= read -r U || exit 2; IFS= read -r u || exit 2; ` +
+	`N=-name; case "$o" in *I*) N=-iname ;; esac; ` +
+	`q=; case "$o" in *r*) q="env LC_ALL=C" ;; esac; ` +
+	`t=; for k in "timeout --foreground 35" "timeout 35"; do $k sh -c : >/dev/null 2>&1; ` +
+	`case $? in 0 | 124) t=$k; break ;; esac; done; ` +
+	`set -- -mindepth 1; ` +
+	`case "$o" in *R*) ;; *) set -- "$@" -maxdepth 1 ;; esac; ` +
+	`NL=$(echo; echo .); NL=${NL%.}; set -- "$@" -name "*$NL*" -prune -o; ` +
+	`case "$o" in *h*) set -- "$@" -name ".*" -prune -o ;; esac; ` +
+	`s=; while IFS= read -r x; do v=${x#?}; case "$s$x" in ` +
+	`i?*) set -- "$@" -type d -name "$v" -prune -o ;; ` +
+	`p?*) set -- "$@" -type d -path "$v" -prune -o ;; ` +
+	`n?*) s=1; set -- "$@" "(" "$N" "$v" ;; ` +
+	`1n?*) set -- "$@" -o "$N" "$v" ;; ` +
+	`*) exit 2 ;; esac; done; ` +
+	`[ -n "$s" ] || exit 2; set -- "$@" ")"; ` +
 	`case "$d" in "~") d=$HOME ;; "~/"*) d=$HOME/${d#??} ;; esac; ` +
-	`ls -d "$d/." >/dev/null || exit 3; echo; echo; ` +
-	`for t in "timeout --foreground 35" "timeout 35"; do $t sh -c : >/dev/null 2>&1; ` +
-	`case $? in 0 | 124) exec $t find -H "$d" -name "$n" -print ;; esac; done; ` +
-	`exec find -H "$d" -name "$n" -print'`
+	`ls -d "$d/." >/dev/null || exit 3; ` +
+	`H=-H; case "$o" in *L*) H=-L ;; esac; ` +
+	`if echo "$U" | grep -i -E -e "$u" >/dev/null 2>&1; then :; ` +
+	`else l=; for k in C.UTF-8 en_US.UTF-8; do ` +
+	`if echo "$U" | LC_ALL=$k grep -i -E -e "$u" >/dev/null 2>&1; then l=$k; break; fi; done; ` +
+	`case "$l" in "") case "$o" in *u*) exit 6 ;; esac ;; *) LC_ALL=$l; export LC_ALL ;; esac; fi; ` +
+	`g=-E; case "$o" in *i*) g="$g -i" ;; esac; case "$o" in *w*) g="$g -w" ;; esac; ` +
+	`m=; case "$o" in *1*) m="-m 1" ;; esac; ` +
+	`case "$c" in "") set -- "$@" -print ;; ` +
+	`*) echo x | $q grep $g $m -e "$c" >/dev/null; [ $? -le 1 ] || exit 5; ` +
+	`set -- "$@" -type f -exec $t $q grep -l $g -e "$c" "{}" + ;; esac; ` +
+	`find $H /dev/null "$@" >/dev/null || exit 4; ` +
+	`echo; echo ` + findSign + `; ` +
+	`case "$c" in "") $t find $H "$d" "$@" 2>&1; echo "=$?" ;; ` +
+	`*) { $t find $H "$d" "$@" 2>&1; echo "=$?"; } | while IFS= read -r f; do ` +
+	`printf "%s" "$f"; echo; ` +
+	`case "$f" in /*) $q grep -n $g $m -e "$c" "$f" 2>/dev/null | cut -b 1-512; echo "=" ;; esac; done ;; esac`
+
+// FileQuery is what a file search looks for.
+type FileQuery struct {
+	Dir         string `json:"dir"`
+	Ignore      string `json:"ignore"` // folders left out, separated by ':'; "" none
+	Name        string `json:"name"`   // "" any
+	Recursive   bool   `json:"recursive"`
+	FollowLinks bool   `json:"followLinks"`
+	Pattern     bool   `json:"pattern"` // Name is a shell pattern
+	NameCase    bool   `json:"nameCase"`
+	SkipHidden  bool   `json:"skipHidden"`
+	Content     string `json:"content"` // "" names only
+	Words       bool   `json:"words"`
+	Regex       bool   `json:"regex"`
+	ContentCase bool   `json:"contentCase"`
+	FirstHit    bool   `json:"firstHit"`
+}
+
+// FileHit is one row of a result.
+type FileHit struct {
+	Path string `json:"path"`
+	Line int    `json:"line"` // 0: the file itself
+	Text string `json:"text"` // the matching line, "" with Line 0
+}
 
 // FileSearchResult is what a file search found.
 type FileSearchResult struct {
-	Paths     []string `json:"paths"`     // at most MaxFindResults, in the order found
-	Truncated bool     `json:"truncated"` // there were more
-	TimedOut  bool     `json:"timedOut"`  // FindTimeout passed; Paths is what was found until then
-	Partial   bool     `json:"partial"`   // find ended with errors, usually folders it may not read
+	Hits      []FileHit `json:"hits"`      // at most MaxFindResults, in the order found
+	Truncated bool      `json:"truncated"` // there were more
+	TimedOut  bool      `json:"timedOut"`  // FindTimeout passed; Hits is what was found until then
+	Partial   bool      `json:"partial"`   // there were errors, usually files that may not be read
 }
 
-// findOutput collects the paths a search prints, one per line, and calls stop
-// when there is one too many.
+// findOutput reads what the script prints, line by line, and calls stop when
+// there is one row too many.
 type findOutput struct {
-	paths     []string
+	content   bool // a file is followed by its matching lines and "="
+	hits      []FileHit
 	line      []byte
-	long      bool // the current line is too long to be a path
+	long      bool   // the current line is too long to be a path
+	ran       bool   // findSign came: the search runs
+	file      string // the file whose lines follow; "" between files
+	found     bool   // one of its lines is a row
+	end       int    // the status of find; -1 before its end
+	failed    bool   // an error was printed
 	truncated bool
-	ran       bool // an empty line came: find was reached
 	stop      context.CancelFunc
 }
 
 func (o *findOutput) Write(p []byte) (int, error) {
 	n := len(p)
 	for !o.truncated && len(p) > 0 {
-		part, rest, end := bytes.Cut(p, []byte("\n"))
+		part, rest, eol := bytes.Cut(p, []byte("\n"))
 		p = rest
 		if o.long = o.long || len(o.line)+len(part) > MaxFindPath; !o.long {
 			o.line = append(o.line, part...)
 		}
-		if !end {
+		if !eol {
 			break
 		}
-		o.ran = o.ran || !o.long && len(o.line) == 0
-		// anything else is from the start files of a login shell
-		if !o.long && bytes.HasPrefix(o.line, []byte("/")) {
-			if o.truncated = len(o.paths) == MaxFindResults; o.truncated {
-				o.stop()
-			} else {
-				o.paths = append(o.paths, string(o.line))
-			}
+		if !o.long {
+			o.read(string(o.line))
 		}
 		o.line, o.long = o.line[:0], false
 	}
 	return n, nil
+}
+
+func (o *findOutput) read(line string) {
+	switch {
+	case !o.ran: // the start files of a login shell
+		o.ran = line == findSign
+	case o.file != "" && line == "=":
+		if !o.found {
+			o.add(FileHit{Path: o.file})
+		}
+		o.file = ""
+	case o.file != "":
+		number, text, ok := strings.Cut(line, ":")
+		if at, err := strconv.Atoi(number); ok && err == nil && at > 0 {
+			text = strings.Map(func(r rune) rune {
+				if unicode.IsControl(r) {
+					return ' '
+				}
+				return r
+			}, strings.ToValidUTF8(text, string(utf8.RuneError)))
+			o.found = true
+			o.add(FileHit{Path: o.file, Line: at, Text: strings.TrimSpace(text)})
+		}
+	case strings.HasPrefix(line, "/"):
+		if o.content {
+			o.file, o.found = line, false
+		} else {
+			o.add(FileHit{Path: line})
+		}
+	case strings.HasPrefix(line, "="):
+		if status, err := strconv.Atoi(line[1:]); err == nil && status >= 0 {
+			o.end = status
+		}
+	case line != "":
+		o.failed = true
+	}
+}
+
+func (o *findOutput) add(hit FileHit) {
+	if o.truncated = len(o.hits) == MaxFindResults; o.truncated {
+		o.stop()
+		return
+	}
+	o.hits = append(o.hits, hit)
 }
 
 // tail keeps the end of what is written to it.
@@ -103,38 +206,157 @@ func (t *tail) lastLine() string {
 	return strings.TrimSpace(s[strings.LastIndexByte(s, '\n')+1:])
 }
 
-// findArgs checks what the page asked for and makes the pattern of the name.
-func findArgs(dir, name string) (string, string, error) {
-	dir, name = strings.TrimSpace(dir), strings.TrimSpace(name)
+// globLiteral makes a shell pattern that matches s alone.
+var globLiteral = strings.NewReplacer(`\`, `[\\]`, `*`, `[*]`, `?`, `[?]`, `[`, `[[]`)
+
+// checkDir checks the start folder and drops the slashes at its end.
+func checkDir(dir string) (string, error) {
+	dir = strings.TrimSpace(dir)
 	switch {
 	case dir == "":
-		return "", "", invalidField("dir", "must not be empty")
+		return "", invalidField("dir", "must not be empty")
 	case len(dir) > MaxFindPath:
-		return "", "", invalidField("dir", "more than %d bytes", MaxFindPath)
+		return "", invalidField("dir", "more than %d bytes", MaxFindPath)
 	case strings.ContainsFunc(dir, unicode.IsControl):
-		return "", "", invalidField("dir", "must not hold control characters")
+		return "", invalidField("dir", "must not hold control characters")
 	case dir != "~" && !strings.HasPrefix(dir, "~/") && !strings.HasPrefix(dir, "/"):
-		return "", "", invalidField("dir", "must be a full path, ~ or start with ~/")
-	case name == "":
-		return "", "", invalidField("name", "must not be empty")
-	case len(name) > maxFindName:
-		return "", "", invalidField("name", "more than %d bytes", maxFindName)
-	case strings.ContainsFunc(name, unicode.IsControl):
-		return "", "", invalidField("name", "must not hold control characters")
-	case strings.Contains(name, "/"):
-		return "", "", invalidField("name", "must not hold /")
+		return "", invalidField("dir", "must be a full path, ~ or start with ~/")
 	}
-	if !strings.ContainsAny(name, "*?[") {
-		name = "*" + name + "*"
-	}
-	return dir, name, nil
+	return cmp.Or(strings.TrimRight(dir, "/"), "/"), nil
 }
 
-// FindFiles looks for files by name below dir on the machine the session is on.
-// It only reads. One search per session at a time.
-func (s *Service) FindFiles(id uint64, dir, name string) (FileSearchResult, error) {
+// ignored makes the script's lines for the folders to leave out.
+func ignored(list string) (names, paths []string, err error) {
+	for _, entry := range strings.Split(list, ":") {
+		entry = strings.TrimSpace(entry)
+		full := strings.HasPrefix(entry, "/")
+		if full {
+			entry = cmp.Or(strings.TrimRight(entry, "/"), "/")
+		}
+		switch {
+		case entry == "":
+		case strings.ContainsFunc(entry, unicode.IsControl):
+			return nil, nil, invalidField("ignore", "must not hold control characters")
+		case full && len(entry) <= MaxFindPath:
+			paths = append(paths, "p"+globLiteral.Replace(entry))
+		case !strings.Contains(entry, "/") && len(entry) <= maxFindName:
+			names = append(names, "i"+entry)
+		default:
+			return nil, nil, invalidField("ignore", `"%s" must be a folder name or a full path`, entry)
+		}
+	}
+	if len(names)+len(paths) > MaxFindIgnore {
+		return nil, nil, invalidField("ignore", "more than %d folders", MaxFindIgnore)
+	}
+	return names, paths, nil
+}
+
+func beyondASCII(s string) bool {
+	return strings.ContainsFunc(s, func(r rune) bool { return r >= utf8.RuneSelf })
+}
+
+// input checks a query and makes the standard input of findScript.
+func (q FileQuery) input() ([]byte, error) {
+	dir, err := checkDir(q.Dir)
+	if err != nil {
+		return nil, err
+	}
+	name := strings.TrimSpace(q.Name)
+	switch {
+	case len(name) > maxFindName:
+		return nil, invalidField("name", "more than %d bytes", maxFindName)
+	case strings.ContainsFunc(name, unicode.IsControl):
+		return nil, invalidField("name", "must not hold control characters")
+	case strings.Contains(name, "/"):
+		return nil, invalidField("name", "must not hold /")
+	case q.Pattern && (len(name)-len(strings.TrimRight(name, `\`)))%2 == 1:
+		return nil, invalidField("name", `must not end with \`)
+	case len(q.Content) > MaxFindContent:
+		return nil, invalidField("content", "more than %d bytes", MaxFindContent)
+	case strings.ContainsFunc(q.Content, unicode.IsControl):
+		return nil, invalidField("content", "must not hold control characters")
+	}
+	names, paths, err := ignored(q.Ignore)
+	if err != nil {
+		return nil, err
+	}
+
+	named, content := name != "", q.Content != ""
+	var flags strings.Builder
+	for _, f := range []struct {
+		letter byte
+		set    bool
+	}{
+		{'R', q.Recursive},
+		{'L', q.FollowLinks},
+		{'h', q.SkipHidden},
+		{'I', named && !q.NameCase},
+		{'i', content && !q.ContentCase},
+		{'w', content && q.Words},
+		{'1', content && q.FirstHit},
+		// only there do case, ? and [ or the expression depend on the locale
+		{'u', beyondASCII(name) && (!q.NameCase || q.Pattern && strings.ContainsAny(name, "?[")) ||
+			beyondASCII(q.Content) && (!q.ContentCase || q.Words || q.Regex)},
+		// plain text is compared byte by byte, unless its letters outside ASCII
+		// are to be found in either case
+		{'r', content && !q.Regex && !q.Words && (q.ContentCase || !beyondASCII(q.Content))},
+	} {
+		if f.set {
+			flags.WriteByte(f.letter)
+		}
+	}
+
+	expr := q.Content
+	if !q.Regex {
+		var b strings.Builder
+		for _, r := range q.Content {
+			if strings.ContainsRune(`.[\()*+?{|^$`, r) {
+				b.WriteByte('\\')
+			}
+			b.WriteRune(r)
+		}
+		expr = b.String()
+	}
+
+	switch {
+	case !named:
+		name = "*"
+	case !q.Pattern:
+		name = "*" + globLiteral.Replace(name) + "*"
+	case !strings.ContainsAny(name, "*?["):
+		name = "*" + name + "*"
+	}
+
+	lines := append([]string{dir, flags.String(), expr, "Ж", "ж"}, names...)
+	lines = append(append(lines, paths...), "n"+name)
+	return []byte(strings.Join(lines, "\n") + "\n"), nil
+}
+
+// failure is the error of a script that ended before the search ran.
+func (q FileQuery) failure(status int, last string) error {
+	switch {
+	case status == 3 && last != "":
+		return errf(CodeIO, "%s", last)
+	case status == 4:
+		return errf(CodeUnsupported, "the find of this machine cannot do this search: %s", last)
+	case status == 5 && q.Regex:
+		return invalidField("content", "%s", last)
+	case status == 5:
+		return errf(CodeUnsupported, "the grep of this machine cannot do this search: %s", last)
+	case status == 6:
+		return errf(CodeUnsupported, "this machine has no UTF-8 locale (or no grep): letters outside ASCII can be searched "+
+			`only with "Match case" on and "Whole words" and "Regular expression" off`)
+	case status == 127:
+		return errf(CodeUnsupported, "the server has no sh or no find: file search needs a POSIX system")
+	}
+	return errf(CodeIO, "%s", cmp.Or(last, fmt.Sprintf("find failed with status %d", status)))
+}
+
+// FindFiles looks for files by name and content on the machine the session is
+// on. It only reads. One search per session at a time.
+func (s *Service) FindFiles(id uint64, q FileQuery) (FileSearchResult, error) {
 	var none FileSearchResult
-	dir, pattern, err := findArgs(dir, name)
+	input, err := q.input()
 	if err != nil {
 		return none, err
 	}
@@ -154,89 +376,25 @@ func (s *Service) FindFiles(id uint64, dir, name string) (FileSearchResult, erro
 	ctx, stop := context.WithTimeout(user, cmp.Or(s.findTimeout, FindTimeout))
 	defer stop()
 
-	local := info.Kind == "local"
-	out := &findOutput{paths: []string{}, ran: local, stop: stop}
+	out := &findOutput{content: q.Content != "", hits: []FileHit{}, end: -1, stop: stop}
 	var errOut tail
-	var status int
-	if local {
-		status, err = findLocal(ctx, dir, pattern, out, &errOut)
-	} else {
-		status, err = s.findRemote(ctx, session.ID(id), dir+"\n"+pattern+"\n", out, &errOut)
-	}
+	status, err := s.runScript(ctx, session.ID(id), info.Kind == "local", findScript, input, out, &errOut)
 
-	res := FileSearchResult{Paths: out.paths, Truncated: out.truncated}
+	res := FileSearchResult{Hits: out.hits, Truncated: out.truncated}
 	switch {
 	case user.Err() != nil:
 		return none, errf(CodeCanceled, "the search was stopped")
 	case res.Truncated:
-	case ctx.Err() != nil || (!local && status == 124): // 124: the server's timeout
+	case ctx.Err() != nil || out.end == 124: // 124: the server's timeout
 		res.TimedOut = true
 	case err != nil:
 		return none, err
-	case status == 0:
-	case status == 1 && out.ran || len(res.Paths) > 0: // 1: some folders could not be read
-		res.Partial = true
-	case status == 127 && !local:
-		return none, errf(CodeUnsupported, "the server has no sh or no find: file search needs a POSIX system")
+	case out.ran:
+		res.Partial = out.failed || out.end < 0
 	default:
-		return none, errf(CodeIO, "%s", cmp.Or(errOut.lastLine(), fmt.Sprintf("find failed with status %d", status)))
+		return none, q.failure(status, errOut.lastLine())
 	}
 	return res, nil
-}
-
-// findLocal runs find on this computer, without a shell.
-func findLocal(ctx context.Context, dir, pattern string, stdout, stderr io.Writer) (int, error) {
-	if dir == "~" || strings.HasPrefix(dir, "~/") {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return -1, wrap(CodeIO, err)
-		}
-		dir = home + dir[1:]
-	}
-	// not filepath.Join: it drops the dot that asks for a folder one may enter
-	if _, err := os.Stat(dir + "/."); err != nil {
-		return -1, wrap(CodeIO, err)
-	}
-	cmd := exec.CommandContext(ctx, "find", "-H", dir, "-name", pattern, "-print")
-	cmd.Stdout, cmd.Stderr = stdout, stderr
-	cmd.WaitDelay = time.Second // for what find may have started
-	err := cmd.Run()
-	var exit *exec.ExitError
-	switch {
-	case err == nil:
-		return 0, nil
-	case errors.As(err, &exit):
-		return exit.ExitCode(), nil
-	case errors.Is(err, exec.ErrNotFound):
-		return -1, errf(CodeUnsupported, "find is not installed")
-	}
-	return -1, wrap(CodeIO, err)
-}
-
-// findRemote runs findCommand on a channel of the session's connection.
-func (s *Service) findRemote(ctx context.Context, id session.ID, stdin string, stdout, stderr io.Writer) (int, error) {
-	run := func() (int, error) { return s.mgr.Run(ctx, id, findCommand, []byte(stdin), stdout, stderr) }
-	status, err := run()
-	var refused *ssh.OpenChannelError
-	if errors.As(err, &refused) {
-		select {
-		case <-ctx.Done():
-			return -1, ctx.Err()
-		case <-time.After(findRetry):
-		}
-		status, err = run()
-	}
-	var missing *ssh.ExitMissingError
-	var network net.Error
-	switch {
-	case err == nil:
-		return status, nil
-	case errors.As(err, &refused):
-		return -1, errf(CodeIO, "the server allows no further channel on this connection: %v", refused)
-	case errors.As(err, &missing), errors.As(err, &network), errors.Is(err, io.EOF), errors.Is(err, net.ErrClosed):
-		return -1, errf(CodeNotConnected, "the connection was lost: %v", err)
-	}
-	return -1, coreError(err, CodeIO)
 }
 
 // addFind records the running search of a session, so that it can be canceled.

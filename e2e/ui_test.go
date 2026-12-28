@@ -22,30 +22,34 @@ import (
 
 const uiPassword = "ui-Pa55word-never-on-disk"
 
-// findAnswer plays the server of a file search: the folder and the pattern come
-// on standard input, and the name picks what the server says.
+// findAnswer plays the server of a file search: the folder, the flags, the
+// expression, a pair of letters and the name pattern come on standard input,
+// and the pattern picks what the server says.
 func findAnswer(ch ssh.Channel) uint32 {
 	in, _ := io.ReadAll(ch)
-	dir, pattern, _ := strings.Cut(strings.TrimSuffix(string(in), "\n"), "\n")
+	lines := strings.Split(strings.TrimSuffix(string(in), "\n"), "\n")
+	dir, pattern := lines[0], strings.TrimPrefix(lines[len(lines)-1], "n")
+	if pattern == "*posix*" {
+		return 127
+	}
+	io.WriteString(ch, "\n=sshdeck-find=\n") // the script says that it runs
+	status := 0
 	switch pattern {
 	case "*many*":
 		for i := range 1001 {
 			fmt.Fprintf(ch, "/srv/many/%d\n", i)
 		}
 	case "*locked*":
-		io.WriteString(ch, "/srv/open/locked\n")
-		io.WriteString(ch.Stderr(), "find: '/srv/closed': Permission denied\n")
-		return 1
+		io.WriteString(ch, "/srv/open/locked\nfind: '/srv/closed': Permission denied\n")
+		status = 1
 	case "*nothing*":
 	case "*denied*":
-		io.WriteString(ch, "\n") // the script says that it runs
-		io.WriteString(ch.Stderr(), "find: '/srv/closed': Permission denied\n")
-		return 1
-	case "*posix*":
-		return 127
+		io.WriteString(ch, "find: '/srv/closed': Permission denied\n")
+		status = 1
 	default:
 		fmt.Fprintf(ch, "%s/%s\n", dir, strings.Trim(pattern, "*"))
 	}
+	fmt.Fprintf(ch, "=%d\n", status)
 	return 0
 }
 
@@ -58,7 +62,7 @@ func echoShell() sshtest.ShellFunc {
 		if !strings.HasPrefix(command, "sh -c '") {
 			return sshtest.EchoShell(ch, pty, command, resize)
 		}
-		if strings.Contains(command, `-name "$n" -print`) {
+		if strings.Contains(command, "find $H") {
 			return findAnswer(ch)
 		}
 		line, _ := io.ReadAll(ch)

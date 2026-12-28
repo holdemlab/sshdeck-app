@@ -58,7 +58,10 @@ func TestJSONFieldNames(t *testing.T) {
 		"UpdateInfo":    {app.UpdateInfo{}, "available version inPlace package"},
 		"ImportResult":  {app.ImportResult{}, "sessions renamed knownHosts hostConflicts keys missingKeys jumpFromDevice"},
 
-		"FileSearchResult": {app.FileSearchResult{}, "paths truncated timedOut partial"},
+		"FileSearchResult": {app.FileSearchResult{}, "hits truncated timedOut partial"},
+		"FileHit":          {app.FileHit{}, "path line text"},
+		"FileQuery": {app.FileQuery{}, "dir ignore name recursive followLinks pattern nameCase skipHidden " +
+			"content words regex contentCase firstHit"},
 	} {
 		raw, err := json.Marshal(c.v)
 		check(t, err)

@@ -73,8 +73,9 @@ test('a local search lists paths as text and says what it found', async ({ page,
 });
 
 test.describe('a search that does not end', () => {
-  // prints one path, leaves its process id behind and stays
-  test.use({ find: 'd=${0%/*}; echo /held; echo $$ >"$d/new"; mv "$d/new" "$d/pid"; exec tail -f /dev/null >/dev/null 2>&1' });
+  // answers the trial run on /dev/null, then prints one path, leaves its
+  // process id behind and stays
+  test.use({ find: '[ "$2" = /dev/null ] && exit 0; d=${0%/*}; echo /held; echo $$ >"$d/new"; mv "$d/new" "$d/pid"; exec tail -f /dev/null >/dev/null 2>&1' });
 
   const pid = async (app) => Number(await readFile(path.join(app.bin, 'pid'), 'utf8').catch(() => 0));
   const alive = (n) => {
@@ -128,6 +129,14 @@ test('a search over SSH shows each answer of the server in words', async ({ page
   await openSearch(page);
   await expect(dialog(page)).toContainText('Search in the file system of echo');
 
+  // the old window asks for what it did before: names, with the case kept
+  const asked = page.waitForRequest((r) => r.postData()?.includes('.Service.FindFiles"'));
+  await search(page, 'first', '/srv');
+  expect((await asked).postDataJSON().args.args[1]).toEqual({ dir: '/srv', name: 'first', ignore: '',
+    recursive: true, followLinks: false, pattern: true, nameCase: true, skipHidden: false,
+    content: '', words: false, regex: false, contentCase: true, firstHit: false });
+  await expect(rows(page)).toHaveText(['/srv/first']);
+
   await search(page, '<b>bold<b>', '/srv/<i>'); // a name holds no slash
   await expect(rows(page)).toHaveText(['/srv/<i>/<b>bold<b>']);
   await expect(id(page, 'ff-results').locator('b, i')).toHaveCount(0);
@@ -158,7 +167,7 @@ test('a search over SSH shows each answer of the server in words', async ({ page
 
   // a time out, which would take half a minute to get from the server
   await page.route('**/wails/runtime', (route) => (route.request().postData()?.includes('.Service.FindFiles"')
-    ? route.fulfill({ json: { paths: ['/slow/one'], truncated: false, timedOut: true, partial: false } })
+    ? route.fulfill({ json: { hits: [{ path: '/slow/one', line: 0, text: '' }], truncated: false, timedOut: true, partial: false } })
     : route.fallback()));
   await search(page, 'slow');
   await expect(status(page)).toContainText('Stopped after 30 seconds; the list may be incomplete.');
