@@ -453,6 +453,10 @@ export function createController(api, { win = window, doc = document } = {}) {
     if (!entry) return;
     try {
       const text = await readClipboard();
+      if (!text) {
+        toast('info', t('keybar.pasteEmpty'));
+        return;
+      }
       pasting = true; // a paste does not use up an armed modifier
       try {
         entry.term.paste(text);
