@@ -38,7 +38,7 @@ func TestJSONFieldNames(t *testing.T) {
 		v    any
 		keys string
 	}{
-		"Settings":      {app.Settings{}, "language theme fontSize scrollback connectTimeout keepalive useAgent rememberPasswords identities shell fontFamily sidebarWidth sidebarCollapsed hotkeys wheelZoom checkUpdates"},
+		"Settings":      {app.Settings{}, "language theme fontSize scrollback connectTimeout keepalive useAgent rememberPasswords identities shell fontFamily sidebarWidth sidebarCollapsed hotkeys wheelZoom checkUpdates programClipboard"},
 		"SettingsState": {app.SettingsState{}, "settings language"},
 		"Boot":          {app.Boot{}, "platform version developer projectUrl settings language tree sessions localShell canPickFile canUpdate importOffer warnings defaults"},
 		"Defaults":      {app.Defaults{}, "user port jump identity color"},

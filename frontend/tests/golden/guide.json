@@ -106,6 +106,10 @@
         "on": "linux"
       },
       {
+        "p": "Programs such as tmux and vim can put text into the clipboard themselves when they send it to the terminal (OSC 52), while its tab is open and the window is in use. They can never read the clipboard. You can switch this off in the settings.",
+        "on": "linux"
+      },
+      {
         "h": "Extra keys",
         "on": "android"
       },
@@ -273,6 +277,10 @@
       },
       {
         "p": "«Знайти», «Пошук у файловій системі» шукає файли за назвою на тій машині, де працює вкладка: на цьому комп’ютері для локальної оболонки, на сервері для SSH-сесії. Пошук лише читає, показує щонайбільше 1000 результатів і зупиняється через 30 секунд. На сервері потрібні sh і find.",
+        "on": "linux"
+      },
+      {
+        "p": "Програми, як-от tmux і vim, можуть самі класти текст у буфер обміну, якщо надсилають його терміналу (OSC 52), поки його вкладка відкрита, а вікно активне. Прочитати буфер вони не можуть ніколи. Вимкнути це можна в налаштуваннях.",
         "on": "linux"
       },
       {

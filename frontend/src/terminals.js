@@ -15,7 +15,7 @@ import { FONT, fontStack, xtermTheme } from './theme.js';
 const NEW_CONNECTION = '\x18\x1b[?1047l\x1b[!p\x1b[?9l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1004l\x1b[?1006l\x1b[?1016l'
   + '\x1b[?2004l\x1b[?1l\x1b>';
 
-export function createTerminals({ api, onInput, onKey, onPointer, onWheel, onError }) {
+export function createTerminals({ api, onInput, onKey, onPointer, onWheel, onClipboard, onError }) {
   const entries = new Map();
   let options = { fontSize: 14, fontFamily: FONT, scrollback: 5000, theme: xtermTheme('mocha') };
 
@@ -47,7 +47,13 @@ export function createTerminals({ api, onInput, onKey, onPointer, onWheel, onErr
       replayEnd: 0, // output below this is a replay for a fresh page
       rendered: 0,
       clearAt: 0, // where a replay reaches the newest connection; 0 is none
+      liveFrom: Infinity, // output below this was there before the attachment
+      live: false, // the output being parsed is not a replay
     };
+    term.parser.registerOscHandler(52, (data) => {
+      if (entry.live) onClipboard(entry, data);
+      return true; // consumed, answered or not
+    });
     term.onData((data) => {
       // Old output in a replay must not make the terminal report to the session.
       if (entry.rendered < entry.replayEnd && isReport(data)) return;
@@ -118,7 +124,12 @@ export function createTerminals({ api, onInput, onKey, onPointer, onWheel, onErr
         entry.term.write(NEW_CONNECTION);
         data = data.subarray(n);
       }
-      entry.term.write(data, () => {
+      // In the order of the queue: whether what follows may use the clipboard.
+      const old = cutAt(data, end, entry.liveFrom);
+      entry.term.write('', () => { entry.live = false; });
+      entry.term.write(data.subarray(0, old));
+      entry.term.write('', () => { entry.live = true; });
+      entry.term.write(data.subarray(old), () => {
         entry.rendered = end;
         done();
       });

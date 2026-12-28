@@ -38,6 +38,8 @@ type Settings struct {
 	WheelZoom bool              `yaml:"wheel_zoom" json:"wheelZoom"` // Ctrl+wheel changes the font size
 	// CheckUpdates looks for a newer release once at start.
 	CheckUpdates bool `yaml:"check_updates" json:"checkUpdates"`
+	// ProgramClipboard lets a program in a terminal copy to the clipboard.
+	ProgramClipboard bool `yaml:"program_clipboard" json:"programClipboard"`
 }
 
 // clone returns s with its own slice and map.
@@ -82,7 +84,7 @@ func DefaultSettings(platform string) Settings {
 		Language: "auto", Theme: "auto", FontSize: 14, Scrollback: 5000,
 		ConnectTimeout: 15, Keepalive: 30, RememberPasswords: true,
 		Identities: []string{}, Shell: "auto",
-		Hotkeys: DefaultHotkeys(), WheelZoom: true, CheckUpdates: true,
+		Hotkeys: DefaultHotkeys(), WheelZoom: true, CheckUpdates: true, ProgramClipboard: true,
 	}
 	if platform != "android" {
 		s.UseAgent = true

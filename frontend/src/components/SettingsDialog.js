@@ -309,6 +309,7 @@ export function SettingsDialog({ c, state, dialog }) {
           ${select('fontFamily', 's-font', t('settings.font'), fontOptions(),
             fonts?.length === 0 ? t('settings.fontNone') : undefined)}
           ${number('scrollback', 's-scrollback', t('settings.scrollback'))}
+          ${check('programClipboard', 's-program-clipboard', t('settings.programClipboard'))}
           ${state.boot.canUpdate && check('checkUpdates', 's-check-updates', t('settings.checkUpdates'))}
         <//>
         ${platform !== 'android' && html`<${Panel} id="hotkeys" section=${section} busy=${busy}>

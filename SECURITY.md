@@ -38,7 +38,9 @@ signed (the Android APK is), so an update is checked against the SHA-256 sums of
 its GitHub release only; with "Remember passwords" on, accepted
 passwords stay in memory until the app ends; debug builds of the Android app
 log call payloads; and `scripts/dev-server.sh` serves the whole API on
-localhost without authentication, for development only.
+localhost without authentication, for development only. A program in a terminal,
+so a server too, may replace the text of the clipboard while its tab is in use,
+but never read it, and a setting switches this off.
 
 Problems in the connection code itself belong to
 [sshdeck-core](https://github.com/holdemlab/sshdeck-core/security/advisories/new);

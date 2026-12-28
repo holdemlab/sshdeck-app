@@ -11,6 +11,8 @@ import { openMenuAt } from './components/Menu.js';
 import { cutLength, logText } from './termtext.js';
 import { cssVars, loadFont, resolveTheme } from './theme.js';
 import { readClipboard, writeClipboard } from './clipboard.js';
+import { osc52Text } from './osc52.js';
+import { createLatest } from './queue.js';
 
 const PHONE_WIDTH = 720;
 const POLL_MS = 3000;
@@ -110,6 +112,16 @@ export function createController(api, { win = window, doc = document } = {}) {
 
   // ---- terminals and streams ----
 
+  // What programs copy: one write at a time for the page, then only the newest,
+  // so that a flood of them neither piles up nor ends with an older text.
+  const programCopy = createLatest(writeClipboard);
+
+  // What the user copies is newer than any text of a program that still waits.
+  function userCopy(text) {
+    programCopy.drop();
+    return writeClipboard(text);
+  }
+
   const terminals = createTerminals({
     api,
     onError: fail,
@@ -154,6 +166,13 @@ export function createController(api, { win = window, doc = document } = {}) {
       } else if (ours) {
         e.stopPropagation(); // neither reported nor taken as typing, which drops the selection
       }
+    },
+    onClipboard(entry, data) {
+      if (!store.getState().boot?.settings.programClipboard) return;
+      // a window in use: the active tab of a visible window that has the keyboard
+      if (store.getState().active !== entry.id || doc.visibilityState !== 'visible' || !doc.hasFocus()) return;
+      const text = osc52Text(data);
+      if (text !== null) programCopy.set(text); // a failure is silent
     },
     onWheel(e) {
       if (!e.ctrlKey || !store.getState().boot?.settings.wheelZoom) return;
@@ -226,6 +245,8 @@ export function createController(api, { win = window, doc = document } = {}) {
       entry.replayEnd = replay.end;
       entry.clearAt = replay.clearAt;
     }
+    // Every attachment begins with what there was already: at least a replay.
+    if (ev.kind === 'state' && typeof ev.replayFrom === 'number') entry.liveFrom = ev.info.offset;
     for (const action of entry.stream.handle(ev)) perform(entry, action);
   }
 
@@ -239,7 +260,12 @@ export function createController(api, { win = window, doc = document } = {}) {
     try {
       do {
         entry.again = false;
-        const result = await api.attach(id, entry.stream.offset);
+        const { liveFrom } = entry;
+        entry.liveFrom = Infinity; // until the new attachment says where it begins
+        const result = await api.attach(id, entry.stream.offset).catch((err) => {
+          if (entry.liveFrom === Infinity) entry.liveFrom = liveFrom; // the old one goes on
+          throw err;
+        });
         if (terminals.get(id) !== entry) return;
         entry.stream.attached(result);
         // Events of this attachment are newer than the result.
@@ -388,7 +414,7 @@ export function createController(api, { win = window, doc = document } = {}) {
   // The selection goes once the text is in the clipboard.
   async function copySelection(entry) {
     const text = entry.term.getSelection();
-    await writeClipboard(text);
+    await userCopy(text);
     if (entry.term.getSelection() === text) entry.term.clearSelection();
   }
 
@@ -396,7 +422,7 @@ export function createController(api, { win = window, doc = document } = {}) {
     const text = entry.term.getSelection();
     const length = cutLength(entry.term);
     if (!length) return;
-    await writeClipboard(text);
+    await userCopy(text);
     // output may have moved the cursor meanwhile
     if (tab(entry.id)?.state !== 'connected' || entry.term.getSelection() !== text || cutLength(entry.term) !== length) return;
     entry.term.clearSelection();
@@ -704,6 +730,6 @@ export function createController(api, { win = window, doc = document } = {}) {
     closeDialog: () => dispatch({ type: 'dialog', dialog: null }),
     openHelp: (help) => ui.dispatch({ help }),
     closeHelp: () => ui.dispatch({ help: null }),
-    copy: (text) => writeClipboard(text),
+    copy: userCopy,
   };
 }
