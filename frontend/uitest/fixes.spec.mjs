@@ -5,7 +5,7 @@ import path from 'node:path';
 import { test, expect, id, row, tabs, visible, load, connect, confirm, openSettings, settingsSection, expectConnected,
   isPhone } from './fixtures.mjs';
 
-const SECTIONS = ['general', 'connection', 'security', 'hosts', 'about'];
+const SECTIONS = ['general', 'hotkeys', 'connection', 'security', 'hosts', 'about'];
 const FONT = '"JetBrains Mono", "Fira Code", "DejaVu Sans Mono", "Noto Sans Mono", "Roboto Mono", monospace';
 const stack = (name) => `"sshdeck ${name}", ${FONT}`;
 

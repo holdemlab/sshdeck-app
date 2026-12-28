@@ -15,3 +15,5 @@ func (*shell) options(*application.Options) {}
 func (*shell) attach(*application.App, *application.WebviewWindow) {}
 
 func (*shell) language(string) {}
+
+func (*shell) update(string) {}

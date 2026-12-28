@@ -24,8 +24,46 @@ type UpdateInfo struct {
 	Package   bool   `json:"package"`
 }
 
-// CheckUpdate looks for a newer release. Nothing calls it unasked.
+// CheckUpdate looks for a newer release.
 func (s *Service) CheckUpdate() (UpdateInfo, error) {
+	info, err := func() (UpdateInfo, error) {
+		s.starting.RLock() // waits for the check at start instead of being refused
+		defer s.starting.RUnlock()
+		return s.checkUpdate()
+	}()
+	if err == nil {
+		s.tellUpdate(info.Version)
+	}
+	return info, err
+}
+
+// AutoCheckUpdate is the check at start. The first call in a process looks for
+// a newer release if the build can update and the setting is on; a failure is
+// swallowed. Every call returns the newest known answer, or nothing while the
+// setting is off, and never an error.
+func (s *Service) AutoCheckUpdate() (UpdateInfo, error) {
+	on := s.currentSettings().CheckUpdates
+	var checked *UpdateInfo
+	s.startOnce.Do(func() { // the callers that come meanwhile wait here
+		if !on || !s.starting.TryLock() { // another check is running
+			return
+		}
+		defer s.starting.Unlock()
+		if info, err := s.checkUpdate(); err == nil {
+			checked = &info
+		}
+	})
+	if checked != nil {
+		s.tellUpdate(checked.Version) // outside the Once: the program may call back
+	}
+	if found := s.found.Load(); on && found != nil {
+		return *found, nil
+	}
+	return UpdateInfo{}, nil
+}
+
+// checkUpdate asks the updater and remembers its answer.
+func (s *Service) checkUpdate() (UpdateInfo, error) {
 	ctx, done, err := s.beginUpdate(UpdateCheckTimeout)
 	if err != nil {
 		return UpdateInfo{}, err
@@ -35,8 +73,17 @@ func (s *Service) CheckUpdate() (UpdateInfo, error) {
 	if err != nil {
 		return UpdateInfo{}, wrap(CodeIO, err)
 	}
-	return UpdateInfo{Available: version != "", Version: version, InPlace: s.opts.Update.InPlace(),
-		Package: s.opts.Update.Package()}, nil
+	info := UpdateInfo{Available: version != "", Version: version, InPlace: s.opts.Update.InPlace(),
+		Package: s.opts.Update.Package()}
+	s.found.Store(&info)
+	return info, nil
+}
+
+// tellUpdate is called with no lock held: the program may call back.
+func (s *Service) tellUpdate(version string) {
+	if s.opts.OnUpdate != nil {
+		s.opts.OnUpdate(version)
+	}
 }
 
 // InstallUpdate installs the latest release and restarts the app, which ends

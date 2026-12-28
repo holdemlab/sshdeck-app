@@ -35,6 +35,8 @@ type attachment struct {
 	id   session.ID
 	n    uint64
 	have uint64
+	// cleared is where the replay may begin at the earliest
+	cleared uint64
 
 	mu      sync.Mutex
 	cond    *sync.Cond // on mu: an acknowledgement or retirement
@@ -81,7 +83,7 @@ func (a *attachment) Event(e session.Event) {
 		ev.Kind = "state"
 		if !a.started {
 			end := e.Info.Offset
-			oldest := end - min(end, ReplayBytes)
+			oldest := max(end-min(end, ReplayBytes), a.cleared)
 			a.from = oldest
 			if a.have >= oldest && a.have <= end {
 				a.from = a.have
@@ -143,6 +145,7 @@ func (s *Service) Attach(id, have uint64) (AttachResult, error) {
 	m.retire()
 	s.lastAtt++
 	m.att = s.newAttachment(session.ID(id), s.lastAtt, have)
+	m.att.cleared = m.cleared
 	if err := s.mgr.Attach(session.ID(id), m.att); err != nil {
 		return AttachResult{}, coreError(err, CodeInternal)
 	}

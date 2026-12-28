@@ -12,10 +12,16 @@ export const errorTitle = (tab) => t(tab.wasConnected ? 'state.failed' : 'state.
 
 // The actions of the active session: buttons on the desktop, a menu on a phone.
 function actions(c, tab, ui) {
-  if (!tab || tab.state === 'gone') return [];
+  // an editor is no connection of its own
+  if (!tab || tab.state === 'gone' || tab.kind === 'editor') return [];
   const ssh = tab.kind !== 'local';
   const live = tab.state === 'connected' || tab.state === 'connecting';
   return [
+    // the desktop has the terminal's menu for it
+    tab.state === 'connected' && tab.kind !== 'tunnel' && {
+      id: 'menu-find-files', icon: 'search', label: t('files.title'),
+      onSelect: () => c.openDialog({ type: 'findFiles', tabId: tab.id }),
+    },
     ssh && tab.kind !== 'tunnel' && {
       id: 'btn-tunnels', icon: 'tunnel', label: t('action.tunnels'), pressed: ui.tunnels,
       onSelect: c.toggleTunnels,
@@ -78,7 +84,7 @@ export function TabBar({ c, state, ui }) {
         ? html`<button type="button" class="icon-btn" data-testid="more" aria-label=${t('app.more')} aria-haspopup="menu"
             onClick=${(e) => openMenu(c, e.currentTarget, list)}><${Icon} name="more" size=${22} /></button>`
         : html`<div class="tab-actions">
-            ${list.filter((a) => a.id !== 'menu-reconnect').map((a) => html`
+            ${list.filter((a) => !a.id.startsWith('menu-')).map((a) => html`
               <button type="button" class=${`icon-btn ${a.pressed ? 'pressed' : ''}`} data-testid=${a.id} key=${a.id}
                 aria-label=${a.label} title=${a.label} aria-pressed=${a.pressed === undefined ? undefined : String(a.pressed)}
                 onClick=${a.onSelect}><${Icon} name=${a.icon} /></button>`)}

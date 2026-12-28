@@ -1,5 +1,5 @@
 import { test, expect, id, open, row, tabs, connect, rowAction, trustHost, typePassword, confirm, freePort,
-  sessionAction } from './fixtures.mjs';
+  sessionAction, expectNoFindEntry } from './fixtures.mjs';
 
 const rows = (page) => id(page, 'tunnel-row');
 
@@ -42,11 +42,12 @@ test('a session with a public forward asks before connecting', async ({ page }) 
   await expect(tabs(page)).toHaveCount(1);
 });
 
-test('tunnels only: the panel replaces the terminal', async ({ page }) => {
+test('tunnels only: the panel replaces the terminal', async ({ page }, info) => {
   await rowAction(page, row(page, 'lab/fwd'), 'act-connect-tunnels');
   await trustHost(page);
   await typePassword(page);
   await expect(id(page, 'panel-tunnels')).toBeVisible();
   await expect(rows(page)).toHaveAttribute('data-state', 'listening');
   await expect(id(page, 'terminal').filter({ visible: true })).toHaveCount(0);
+  await expectNoFindEntry(page, info);
 });

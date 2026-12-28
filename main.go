@@ -63,6 +63,7 @@ func main() {
 		Fonts:      fonts(),
 		OpenURL:    openURL(&running),
 		OnLanguage: sh.language,
+		OnUpdate:   sh.update,
 		Update:     upd,
 	})
 	if err != nil {

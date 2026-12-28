@@ -18,7 +18,7 @@ func TestWireFormatGolden(t *testing.T) {
 		want string
 	}{
 		"info": {app.SessionInfo{ID: 3, Kind: "shell", Name: "web-01", ConfigID: "prod/web-01", State: "connecting", Route: "demo@127.0.0.1", Cols: 80, Rows: 24, Att: 7},
-			`{"id":3,"kind":"shell","name":"web-01","configId":"prod/web-01","state":"connecting","reason":"","route":"demo@127.0.0.1","cols":80,"rows":24,"offset":0,"connFrom":0,"att":7,"color":"","prompt":null}`},
+			`{"id":3,"kind":"shell","name":"web-01","configId":"prod/web-01","state":"connecting","reason":"","route":"demo@127.0.0.1","cols":80,"rows":24,"offset":0,"connFrom":0,"att":7,"color":"","prompt":null,"parent":0}`},
 		"output": {app.SessionEvent{ID: 3, Att: 7, Kind: "output", Offset: 1024, Data: "aGk="},
 			`{"id":3,"att":7,"kind":"output","offset":1024,"data":"aGk="}`},
 		"prompt": {app.SessionEvent{ID: 3, Att: 7, Kind: "prompt", Prompt: &app.Prompt{ID: 5, Text: "demo@127.0.0.1's password: ", Kind: "secret"}},
@@ -38,9 +38,9 @@ func TestJSONFieldNames(t *testing.T) {
 		v    any
 		keys string
 	}{
-		"Settings":      {app.Settings{}, "language theme fontSize scrollback connectTimeout keepalive useAgent rememberPasswords identities shell fontFamily"},
+		"Settings":      {app.Settings{}, "language theme fontSize scrollback connectTimeout keepalive useAgent rememberPasswords identities shell fontFamily sidebarWidth sidebarCollapsed hotkeys wheelZoom checkUpdates programClipboard editor"},
 		"SettingsState": {app.SettingsState{}, "settings language"},
-		"Boot":          {app.Boot{}, "platform version developer projectUrl settings language tree sessions localShell canPickFile canUpdate importOffer warnings"},
+		"Boot":          {app.Boot{}, "platform version developer projectUrl settings language tree sessions localShell canPickFile canUpdate importOffer warnings defaults"},
 		"Defaults":      {app.Defaults{}, "user port jump identity color"},
 		"SessionNode":   {app.SessionNode{}, "id name path host defaults command forwards note target color jumpUsers"},
 		"FolderNode":    {app.FolderNode{}, "name path defaults color collapsed jumpUsers folders sessions"},
@@ -57,6 +57,12 @@ func TestJSONFieldNames(t *testing.T) {
 		"BackupPreview": {app.BackupPreview{}, "created platform app folders sessions knownHosts keys missingKeys externalKeys"},
 		"UpdateInfo":    {app.UpdateInfo{}, "available version inPlace package"},
 		"ImportResult":  {app.ImportResult{}, "sessions renamed knownHosts hostConflicts keys missingKeys jumpFromDevice"},
+
+		"FileSearchResult": {app.FileSearchResult{}, "hits truncated timedOut partial"},
+		"FileHit":          {app.FileHit{}, "path line text"},
+		"FolderList":       {app.FolderList{}, "dir parent folders truncated"},
+		"FileQuery": {app.FileQuery{}, "dir ignore name recursive followLinks pattern nameCase skipHidden " +
+			"content words regex contentCase firstHit nameCharsets contentCharsets"},
 	} {
 		raw, err := json.Marshal(c.v)
 		check(t, err)
@@ -82,9 +88,12 @@ func TestExportedMethodSet(t *testing.T) {
 		Tree SaveSession DeleteSession SaveFolder DeleteFolder SetCollapsed ImportSessions
 		Connect OpenLocal Sessions Attach Detach DetachAll Ack Write Resize Answer CancelPrompt Reconnect Disconnect CloseSession
 		Forwards AddForward ToggleForward RemoveForward
-		Keys GenerateKey ImportKey ImportKeyFile DeleteKey SetKeyDefault InstallKey UseKey KnownHosts ForgetHost SetStatusBar
-		ExportBackup OpenBackup UnlockBackup ImportBackup CloseBackup Fonts
-		OpenProject CheckUpdate InstallUpdate OpenRelease
+		Keys GenerateKey ImportKey ImportKeyFile DeleteKey SetKeyDefault InstallKey UseKey KnownHosts ForgetHost SetStatusBar SetSidebar SetFontSize
+		ExportBackup OpenBackup UnlockBackup ImportBackup CloseBackup Fonts ClearOutput SaveLog
+		FindFiles CancelFindFiles ListFolders
+		TmuxHistory
+		OpenEditor
+		OpenProject CheckUpdate AutoCheckUpdate InstallUpdate OpenRelease
 		ServiceShutdown`)
 	typ := reflect.TypeOf(&app.Service{})
 	var got []string

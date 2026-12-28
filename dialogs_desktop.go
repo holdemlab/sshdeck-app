@@ -34,8 +34,7 @@ func saveFile(running *atomic.Pointer[application.App]) func(string, []byte) (bo
 		if err := os.WriteFile(path, data, 0o600); err != nil {
 			return false, err
 		}
-		// An overwritten file keeps its mode. Some file systems have none, and
-		// the content is encrypted anyway.
+		// An overwritten file keeps its mode. Some file systems have none.
 		_ = os.Chmod(path, 0o600)
 		return true, nil
 	}

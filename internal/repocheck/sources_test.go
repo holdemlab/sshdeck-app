@@ -28,7 +28,9 @@ func TestServicePackageImports(t *testing.T) {
 			// the backup format's key derivation and cipher
 			sealing := p == filepath.Join("internal", "app", "backup.go") &&
 				(path == "golang.org/x/crypto/argon2" || path == "golang.org/x/crypto/chacha20poly1305")
-			if !std && !sealing && path != "golang.org/x/crypto/ssh" && path != "gopkg.in/yaml.v3" && !strings.HasPrefix(path, own+"sshdeck-core/") {
+			// the code pages of a search in all encodings
+			pages := path == "golang.org/x/text/encoding" || path == "golang.org/x/text/encoding/charmap"
+			if !std && !sealing && !pages && path != "golang.org/x/crypto/ssh" && path != "gopkg.in/yaml.v3" && !strings.HasPrefix(path, own+"sshdeck-core/") {
 				t.Errorf("%s imports %s", p, path)
 			}
 		}
@@ -43,7 +45,8 @@ func TestGoMod(t *testing.T) {
 		`(?m)^module github\.com/holdemlab/sshdeck-app$`, `(?m)^go 1\.26\.0$`,
 		`github\.com/holdemlab/sshdeck-core v\d+\.\d+\.\d+`, `github\.com/wailsapp/wails/v3 v3\.2\.0`,
 		`golang\.org/x/crypto v\d+\.\d+\.\d+`, `golang\.org/x/sys v\d+\.\d+\.\d+`, `golang\.org/x/term v\d+\.\d+\.\d+`,
-		`github\.com/godbus/dbus/v5 v\d+\.\d+\.\d+`, `gopkg\.in/yaml\.v3 v\d+\.\d+\.\d+`)
+		`github\.com/godbus/dbus/v5 v\d+\.\d+\.\d+`, `gopkg\.in/yaml\.v3 v\d+\.\d+\.\d+`,
+		`golang\.org/x/text v\d+\.\d+\.\d+`)
 	// a clean checkout (CI, a contributor) has no sibling directory to replace with
 	if regexp.MustCompile(`(?m)^\s*replace\b`).MatchString(mod) {
 		t.Error("go.mod must not contain a replace directive")
@@ -84,7 +87,7 @@ func TestFrontendManifest(t *testing.T) {
 		got  map[string]string
 		want string
 	}{
-		"dependencies":    {p.Dependencies, "@wailsio/runtime @xterm/addon-fit @xterm/xterm htm preact"},
+		"dependencies":    {p.Dependencies, "@wailsio/runtime @xterm/addon-fit @xterm/addon-search @xterm/xterm htm preact"},
 		"devDependencies": {p.DevDependencies, "@playwright/test vite"},
 	} {
 		for _, w := range strings.Fields(deps.want) {

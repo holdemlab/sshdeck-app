@@ -7,6 +7,7 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -292,5 +293,44 @@ func TestTrayReachableStopsWithItsContext(t *testing.T) {
 		}
 	case <-time.After(busWait):
 		t.Fatal("TrayReachable did not return when its context ended")
+	}
+}
+
+// Red if the icon guard asks for a tray host, or takes another name for the
+// tray item of this process. No watcher runs on this bus.
+func TestTrayItemRegistered(t *testing.T) {
+	t.Parallel()
+	if desktop.TrayItemRegistered(nil) {
+		t.Error("registered without a connection")
+	}
+	address := privateBus(t)
+	ours := fmt.Sprintf("org.kde.StatusNotifierItem-%d-", os.Getpid())
+	app, other := connect(t, address), connect(t, address)
+	own(t, other, ours+"2") // another connection's name is not this one's
+	for _, name := range []string{
+		"org.example.Mail",
+		fmt.Sprintf("org.kde.StatusNotifierItem-%d-1", os.Getpid()+1),
+		fmt.Sprintf("org.kde.StatusNotifierItem-%d0-1", os.Getpid()),
+		"x." + ours + "1",
+	} {
+		own(t, app, name)
+		eventually(t, name, func() bool { return slices.Contains(app.Names(), name) })
+		if desktop.TrayItemRegistered(app) {
+			t.Errorf("registered with the names %q", app.Names())
+		}
+	}
+	own(t, app, ours+"1")
+	eventually(t, "the tray item's name", func() bool { return desktop.TrayItemRegistered(app) })
+}
+
+// godbus learns a name from a signal that may come a moment later.
+func eventually(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(busWait)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		<-time.After(5 * time.Millisecond)
 	}
 }

@@ -2,7 +2,7 @@
 // used: data-testid values, data-* attributes and window.sshdeckDebug.
 import { test as base, expect } from '@playwright/test';
 import { spawn } from 'node:child_process';
-import { generateKeyPairSync } from 'node:crypto';
+import { generateKeyPairSync, randomInt } from 'node:crypto';
 import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import net from 'node:net';
 import os from 'node:os';
@@ -15,8 +15,10 @@ export const PASSWORD = process.env.SSH_PASSWORD;
 export function freePort() {
   return new Promise((resolve, reject) => {
     const s = net.createServer();
-    s.on('error', reject);
-    s.listen(0, '127.0.0.1', () => {
+    // Below the ports a system gives to outgoing connections: one of those
+    // could be taken again before the app listens on it.
+    s.once('error', (err) => (err.code === 'EADDRINUSE' ? resolve(freePort()) : reject(err)));
+    s.listen(randomInt(20000, 32000), '127.0.0.1', () => {
       const { port } = s.address();
       s.close(() => resolve(port));
     });
@@ -83,7 +85,7 @@ async function startApp(home, extra) {
 // One sshdeck process in its own temporary directory. pickDir is what the
 // file picker reads (the first file by name), saveDir is where a save dialog
 // writes; with save 'offer' there is no dialog, as on Android.
-async function makeApp(seed, save, testInfo, fonts = '', update = '') {
+async function makeApp(seed, save, testInfo, fonts = '', update = '', settings = '', find = '') {
   const tmp = await mkdtemp(path.join(os.tmpdir(), 'sshdeck-ui-'));
   const home = path.join(tmp, 'home');
   const data = path.join(home, '.config', 'sshdeck-app');
@@ -109,16 +111,34 @@ async function makeApp(seed, save, testInfo, fonts = '', update = '') {
     await mkdir(path.dirname(source), { recursive: true });
     await writeFile(source, sourceText);
   }
-  const app = await startApp(home, {
+  if (settings) await writeFile(path.join(data, 'settings.yaml'), settings, { mode: 0o600 });
+  // a find of the test's own, ahead of the system's
+  const bin = path.join(tmp, 'bin');
+  if (find) {
+    await mkdir(bin);
+    await writeFile(path.join(bin, 'find'), `#!/bin/sh\n${find}\n`, { mode: 0o700 });
+  }
+  const env = {
     SSHDECK_APP_PICK_DIR: pickDir, SSHDECK_APP_SAVE_DIR: saveDir, SSHDECK_APP_OPEN_LOG: opened, ...(save === 'offer' ? { SSHDECK_APP_SAVE: 'offer' } : {}),
     ...(fonts ? { SSHDECK_APP_FONTS: fonts } : {}),
     ...(update ? { SSHDECK_APP_UPDATE: update } : {}),
-  });
-  const stop = async () => {
+    ...(find ? { PATH: `${bin}:${process.env.PATH}` } : {}),
+  };
+  let app = await startApp(home, env);
+  const quit = async () => {
     app.child.kill('SIGTERM');
     const kill = setTimeout(() => app.child.kill('SIGKILL'), 3000);
     await app.exited;
     clearTimeout(kill);
+  };
+  // restart: the same data directory, a new process at a new address.
+  const restart = async () => {
+    await quit();
+    app = await startApp(home, env);
+    return app.url;
+  };
+  const stop = async () => {
+    await quit();
     if (testInfo.status !== testInfo.expectedStatus) await testInfo.attach('app.log', { body: app.log() });
     // No password on disk, nothing written outside the data directory.
     for (const file of await filesUnder(home)) {
@@ -128,7 +148,7 @@ async function makeApp(seed, save, testInfo, fonts = '', update = '') {
     }
     await rm(tmp, { recursive: true, force: true });
   };
-  return { url: app.url, home, data, pickDir, saveDir, opened, stop };
+  return { url: app.url, home, data, bin, pickDir, saveDir, opened, restart, stop };
 }
 
 export const test = base.extend({
@@ -146,8 +166,12 @@ export const test = base.extend({
   // fails), an empty version meaning up to date; '' is a build that cannot
   // update itself.
   update: ['', { option: true }],
-  app: async ({ seed, save, fonts, update }, use, testInfo) => {
-    const app = await makeApp(seed, save, testInfo, fonts, update);
+  // settings: the text of a settings.yaml that is there before the app starts
+  settings: ['', { option: true }],
+  // find: the body of an sh script that stands in for find; '' is the system's
+  find: ['', { option: true }],
+  app: async ({ seed, save, fonts, update, settings, find }, use, testInfo) => {
+    const app = await makeApp(seed, save, testInfo, fonts, update, settings, find);
     await use(app);
     await app.stop();
   },
@@ -314,6 +338,17 @@ export async function confirm(page) {
 export async function sessionAction(page, testInfo, testid) {
   if (isPhone(testInfo)) await id(page, 'more').click();
   await id(page, testid).click();
+}
+
+// expectNoFindEntry: the tab in front offers no file search beside its actions,
+// neither in the tab bar nor, on a phone, in the menu of it.
+export async function expectNoFindEntry(page, testInfo) {
+  if (isPhone(testInfo)) {
+    await id(page, 'more').click();
+    await expect(page.getByRole('menuitem').first()).toBeVisible();
+  }
+  await expect(id(page, 'menu-find-files')).toHaveCount(0);
+  if (isPhone(testInfo)) await page.keyboard.press('Escape');
 }
 
 // askThenConfirm checks a destructive action: cancel keeps the row, confirm

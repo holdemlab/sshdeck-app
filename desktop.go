@@ -24,9 +24,11 @@ type shell struct {
 	dir    string
 	window atomic.Pointer[application.WebviewWindow]
 
-	mu    sync.Mutex // lang and items
-	lang  string
-	items []*application.MenuItem // show, hide, quit; empty before attach
+	mu      sync.Mutex // lang, version, tray and app
+	lang    string
+	version string                  // the newer release, or ""
+	tray    *application.SystemTray // nil before attach
+	app     *application.App
 }
 
 func newShell(dir string) *shell { return &shell{dir: dir, lang: "en"} }
@@ -82,29 +84,72 @@ func (s *shell) attach(a *application.App, w *application.WebviewWindow) {
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	menu := application.NewMenu()
-	show, hide, quit := desktop.TrayLabels(s.lang)
-	showItem := menu.Add(show)
-	showItem.OnClick(func(*application.Context) { s.show() })
-	hideItem := menu.Add(hide)
-	hideItem.OnClick(func(*application.Context) { w.Hide() })
-	quitItem := menu.Add(quit)
-	quitItem.OnClick(func(*application.Context) { a.Quit() })
-	s.items = []*application.MenuItem{showItem, hideItem, quitItem}
-	tray.SetMenu(menu)
+	s.app, s.tray = a, tray
+	tray.SetMenu(s.menu())
 	tray.OnClick(s.show)
 }
 
+func trayItemRegistered() bool {
+	conn, err := dbus.SessionBus()
+	return err == nil && desktop.TrayItemRegistered(conn)
+}
+
+// menu is the tray menu for the language and the known version; s.mu is held.
+func (s *shell) menu() *application.Menu {
+	a, menu := s.app, application.NewMenu()
+	if s.version != "" {
+		notice, install := desktop.UpdateLabels(s.lang, s.version)
+		menu.Add(notice).SetEnabled(false)
+		menu.Add(install).OnClick(func(*application.Context) {
+			s.show()
+			a.Event.Emit(desktop.UpdateEvent, nil)
+		})
+	}
+	show, hide, quit := desktop.TrayLabels(s.lang)
+	menu.Add(show).OnClick(func(*application.Context) { s.show() })
+	menu.Add(hide).OnClick(func(*application.Context) { s.window.Load().Hide() })
+	menu.Add(quit).OnClick(func(*application.Context) { a.Quit() })
+	return menu
+}
+
+// retext gives the tray the texts of the language and the known version; s.mu
+// is held.
+func (s *shell) retext() {
+	s.tray.SetMenu(s.menu())
+	tooltip := "sshdeck"
+	if s.version != "" {
+		tooltip, _ = desktop.UpdateLabels(s.lang, s.version)
+	}
+	s.tray.SetTooltip(tooltip)
+}
+
+// language and update are called by bound methods, never on the main thread,
+// which the tray's setters wait for.
 func (s *shell) language(lang string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.lang = lang
-	if s.items == nil {
+	if s.tray != nil {
+		s.retext()
+	}
+}
+
+func (s *shell) update(version string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.version = version
+	if s.tray == nil {
 		return
 	}
-	show, hide, quit := desktop.TrayLabels(lang)
-	for i, label := range []string{show, hide, quit} {
-		s.items[i].SetLabel(label)
+	s.retext()
+	png, err := desktop.IconPNG(64)
+	if version != "" {
+		png, err = desktop.IconBadgePNG(64)
+	}
+	// On Linux a tray that never got onto D-Bus ends the app when its icon is
+	// changed.
+	if err == nil && (runtime.GOOS != "linux" || trayItemRegistered()) {
+		s.tray.SetIcon(png)
 	}
 }
 

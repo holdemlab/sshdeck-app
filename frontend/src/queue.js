@@ -56,5 +56,7 @@ export function createLatest(send) {
       if (busy) waiting = { value };
       else run(value);
     },
+    // drop forgets the value that waits; the one being sent goes on.
+    drop: () => { waiting = null; },
   };
 }

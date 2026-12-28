@@ -80,6 +80,19 @@ test('latest keeps only the newest value and skips a repeat', async () => {
   assert.equal(s.calls.length, 2, 'the value equals the last one sent');
 });
 
+test('latest forgets the waiting value on drop', async () => {
+  const s = sender();
+  const l = createLatest(s.send);
+  l.set(1);
+  l.set(2);
+  l.drop();
+  s.calls[0].resolve();
+  await tick();
+  assert.deepEqual(s.values(), [1]);
+  l.set(3);
+  assert.deepEqual(s.values(), [1, 3]);
+});
+
 test('latest swallows rejections', async () => {
   const s = sender();
   const l = createLatest(s.send);

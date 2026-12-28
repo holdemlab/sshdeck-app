@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/holdemlab/sshdeck-core/config"
@@ -54,7 +55,8 @@ type Options struct {
 	OpenURL    func(url string) error // opens url in the system browser; nil: unsupported
 	OnLanguage func(lang string)      // told the resolved language, "en" or "uk"; nil: none
 
-	Update Updater // nil: this build cannot update itself
+	Update   Updater              // nil: this build cannot update itself
+	OnUpdate func(version string) // told the newer version, or "" when there is none, after every finished check; nil: none
 }
 
 // Service is the bound API. Every exported method is callable from the page.
@@ -73,7 +75,10 @@ type Service struct {
 	treeMu sync.Mutex // sessions.yaml and state.yaml
 	keyMu  sync.Mutex // the key store
 
-	updateMu sync.Mutex // one check or installation at a time; taken with no other lock
+	updateMu  sync.Mutex                 // one check or installation at a time; taken with no other lock
+	startOnce sync.Once                  // the check at start
+	starting  sync.RWMutex               // written by the check at start, read by the others; taken before updateMu
+	found     atomic.Pointer[UpdateInfo] // the last successful check; nil before it
 
 	backupMu sync.Mutex // the picked backup; taken before keyMu, treeMu and mu
 	pending  []byte     // encrypted
@@ -82,6 +87,8 @@ type Service struct {
 	sessMu  sync.Mutex // meta and attachments
 	meta    map[session.ID]*meta
 	lastAtt uint64
+
+	findTimeout time.Duration // of a file search; zero: FindTimeout
 }
 
 // New creates the data directory and a Service over it.
@@ -149,6 +156,7 @@ type Boot struct {
 	CanUpdate   bool          `json:"canUpdate"`   // Options.Update != nil
 	ImportOffer string        `json:"importOffer"` // path that ImportSessions would read, or ""
 	Warnings    []string      `json:"warnings"`
+	Defaults    Settings      `json:"defaults"` // DefaultSettings of the platform
 }
 
 // Boot applies the language for the page's locale and returns a snapshot.
@@ -175,6 +183,7 @@ func (s *Service) Boot(locale string) (Boot, error) {
 		CanUpdate:   s.opts.Update != nil,
 		ImportOffer: s.importOffer(),
 		Warnings:    warnings,
+		Defaults:    DefaultSettings(s.platform),
 	}, nil
 }
 
@@ -200,6 +209,7 @@ func (s *Service) tellLanguage(lang string) {
 func (s *Service) ServiceShutdown() error {
 	s.sessMu.Lock()
 	for _, m := range s.meta {
+		m.stopFind()
 		m.retire() // releases an observer that waits for the page
 	}
 	clear(s.meta)

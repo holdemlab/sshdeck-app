@@ -1,5 +1,5 @@
 import { test, expect, id, open, sidebar, row, tabs, activeTab, prompt, overlay, connect, expectConnected, expectBuffer,
-  type, trustHost, typePassword, confirm, rowAction, sessionAction, sessionId } from './fixtures.mjs';
+  type, trustHost, typePassword, confirm, rowAction, sessionAction, sessionId, expectNoFindEntry } from './fixtures.mjs';
 
 test('connects through the host key and password dialogs, types, and opens a second tab', async ({ page }) => {
   const first = await connect(page);
@@ -87,6 +87,7 @@ test('disconnect keeps the tab', async ({ page }, info) => {
   await sessionAction(page, info, 'btn-disconnect');
   await expect(overlay(page)).toHaveAttribute('data-state', 'closed');
   await expect(tabs(page)).toHaveCount(1);
+  await expectNoFindEntry(page, info); // there is nothing to search on
 });
 
 test('a local shell runs', async ({ page }) => {

@@ -47,7 +47,7 @@ func TestBootKeyOrder(t *testing.T) {
 		check(t, dec.Decode(&value))
 	}
 	want := []string{"platform", "version", "developer", "projectUrl", "settings", "language", "tree", "sessions",
-		"localShell", "canPickFile", "canUpdate", "importOffer", "warnings"}
+		"localShell", "canPickFile", "canUpdate", "importOffer", "warnings", "defaults"}
 	if !slices.Equal(keys, want) {
 		t.Errorf("keys = %v\nwant   %v", keys, want)
 	}

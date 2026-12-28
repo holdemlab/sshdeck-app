@@ -48,9 +48,10 @@ To check a download, take `SHA256SUMS` from the same release into the same folde
 
 ## Updates
 
-In Settings, About, "Check for updates". Nothing is checked in the background, and the only requests go to GitHub:
-the release from api.github.com, then its files. Installing asks first: it ends every session and tunnel and
-restarts the app.
+sshdeck looks for a newer version once when it starts, in the background and without a word if there is none or the
+check fails; "Check for updates when sshdeck starts" in Settings, General turns that off. In Settings, About, "Check
+for updates" looks at once. The only requests go to GitHub: the release from api.github.com, then its files. Nothing
+is installed without asking: installing ends every session and tunnel and restarts the app.
 
 A copy installed from the `.deb` or `.rpm` updates with the same button: it downloads the new package, the system
 asks for an administrator's password in its own window, and `apt-get` or `dnf` installs it. That needs `pkexec` with
@@ -82,7 +83,8 @@ authentication, with its data in `.tools/dev-data`.
 
 On Windows and macOS, closing the window always hides it to the tray. On Linux, closing the window hides it: the icon stays in the system tray and sessions and tunnels keep working.
 A click on the icon shows the window; its right-click menu has Show, Hide and Quit, and Quit ends the app and
-every session. Where there is no system tray, closing the window quits. Starting sshdeck again while it runs shows
+every session. When a newer version is known, the tray icon gets a mark and its menu an "Update…" item.
+Where there is no system tray, closing the window quits. Starting sshdeck again while it runs shows
 the running window (one instance per data directory).
 
     bash scripts/install-desktop.sh               # application menu entry and icons

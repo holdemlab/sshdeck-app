@@ -74,3 +74,15 @@ test('eight @font-face rules declare the bundled fonts and nothing else', () => 
   const order = (a, b) => a.src.localeCompare(b.src);
   assert.deepEqual(got.sort(order), want.sort(order));
 });
+
+// The find window has no colours of its own: they follow the theme.
+test('the styles of the find window take their colours from the theme', () => {
+  const rules = [...code('styles.css').matchAll(/([^{}]*)\{([^{}]*)\}/g)]
+    .filter(([, selector]) => /\.find(?![-\w])|\.find-columns|\.check\.off|\.ff-/.test(selector));
+  for (const selector of ['.modal.find', '.find-columns', '.check.off']) {
+    assert.ok(rules.some(([, s]) => s.includes(selector)), `no rule for ${selector}`);
+  }
+  for (const [, selector, block] of rules) {
+    assert.doesNotMatch(block, /#[0-9a-f]{3,8}\b|\b(?:rgb|hsl)a?\(|(?<![-\w])(?:white|black|gray|grey|red|blue|green|teal|cyan)(?![-\w])/i, selector.trim());
+  }
+});

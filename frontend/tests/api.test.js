@@ -6,9 +6,11 @@ const METHODS = ['Boot', 'SaveSettings', 'ForgetSecrets', 'Tree', 'SaveSession',
   'DeleteFolder', 'SetCollapsed', 'ImportSessions', 'Connect', 'OpenLocal', 'Sessions', 'Attach', 'Detach', 'DetachAll',
   'Ack', 'Write', 'Resize', 'Answer', 'CancelPrompt', 'Reconnect', 'Disconnect', 'CloseSession', 'Forwards',
   'AddForward', 'ToggleForward', 'RemoveForward', 'Keys', 'GenerateKey', 'ImportKey', 'ImportKeyFile', 'DeleteKey',
-  'SetKeyDefault', 'InstallKey', 'UseKey', 'KnownHosts', 'ForgetHost', 'SetStatusBar',
+  'SetKeyDefault', 'InstallKey', 'UseKey', 'KnownHosts', 'ForgetHost', 'SetStatusBar', 'SetSidebar', 'SetFontSize',
   'ExportBackup', 'OpenBackup', 'UnlockBackup', 'ImportBackup', 'CloseBackup', 'Fonts',
-  'OpenProject', 'CheckUpdate', 'InstallUpdate', 'OpenRelease'];
+  'OpenProject', 'CheckUpdate', 'InstallUpdate', 'OpenRelease', 'ClearOutput', 'SaveLog',
+  'AutoCheckUpdate', 'FindFiles', 'CancelFindFiles',
+  'ListFolders', 'TmuxHistory', 'OpenEditor'];
 const camel = (n) => n[0].toLowerCase() + n.slice(1);
 
 test('names', () => {
@@ -27,14 +29,14 @@ test('every bound method is called by its Go name with the arguments unchanged',
     assert.equal(args[0], arg);
     assert.deepEqual(args.slice(1), [2, false]);
   }
-  assert.equal(calls.length, 49);
+  assert.equal(calls.length, 59);
   await api.setStatusBar(true);
   assert.deepEqual(calls.at(-1), [`${SERVICE}.SetStatusBar`, true]);
   await api.sessions();
   assert.deepEqual(calls.at(-1), [`${SERVICE}.Sessions`]);
   await api.openProject();
   assert.deepEqual(calls.at(-1), [`${SERVICE}.OpenProject`]);
-  for (const m of ['CheckUpdate', 'InstallUpdate', 'OpenRelease']) {
+  for (const m of ['CheckUpdate', 'AutoCheckUpdate', 'InstallUpdate', 'OpenRelease']) {
     await api[camel(m)]();
     assert.deepEqual(calls.at(-1), [`${SERVICE}.${m}`], `${m} takes no argument`);
   }
@@ -54,4 +56,15 @@ test('onSession passes the event data and returns the unsubscribe function', () 
   assert.equal(subscribed.name, EVENT);
   subscribed.cb({ name: EVENT, data: { id: 1 } });
   assert.deepEqual(got, [{ id: 1 }]);
+});
+
+test('onUpdate listens to the tray event and returns the unsubscribe function', () => {
+  let subscribed;
+  const off = () => {};
+  const api = createApi({ call: async () => {}, on: (name, cb) => { subscribed = { name, cb }; return off; } });
+  let asked = 0;
+  assert.equal(api.onUpdate(() => { asked += 1; }), off);
+  assert.equal(subscribed.name, 'sshdeck:update');
+  subscribed.cb({ name: 'sshdeck:update', data: null });
+  assert.equal(asked, 1);
 });

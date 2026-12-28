@@ -271,3 +271,64 @@ func TestOneStalledPageDoesNotStallOthers(t *testing.T) {
 	check(t, f.svc.Write(other.ID, "ping\r"))
 	f.waitOutput(other.ID, att2, "you said: ping")
 }
+
+// Red if a page that attaches later gets cleared output back, if the cleared
+// offset moves back or past the output, or if a page loses what it lacks.
+func TestClearOutput(t *testing.T) {
+	t.Parallel()
+	f, info, att, feed := fed(t)
+	feed <- []byte("0123456789")
+	f.waitOutput(info.ID, att, "0123456789")
+
+	replay := func(have, from uint64, want string) {
+		t.Helper()
+		res := f.attach(info.ID, have)
+		att = res.Att
+		if got := f.replayFrom(info.ID, att); got != from {
+			t.Fatalf("have %d: replayFrom = %d, want %d", have, got, from)
+		}
+		if want == "" {
+			return
+		}
+		data := f.waitLen(info.ID, att, len(want))
+		if got, _ := f.output(info.ID, att); string(data) != want || got != from {
+			t.Errorf("have %d: got %q from %d, want %q from %d", have, data, got, want, from)
+		}
+	}
+	check(t, f.svc.ClearOutput(info.ID, 4))
+	replay(0, 4, "456789")
+	replay(7, 7, "789") // what the page lacks above the offset is as before
+	replay(999, 4, "456789")
+	check(t, f.svc.ClearOutput(info.ID, 2))
+	check(t, f.svc.ClearOutput(info.ID, 0))
+	replay(0, 4, "456789")
+
+	// beyond the output produced: only what there is now is forgotten
+	check(t, f.svc.ClearOutput(info.ID, 1<<60))
+	replay(0, 10, "")
+	feed <- []byte("abc")
+	f.waitOutput(info.ID, att, "abc")
+	replay(0, 10, "abc")
+
+	wantCode(t, f.svc.ClearOutput(999, 0), app.CodeNotFound)
+	check(t, f.svc.CloseSession(info.ID))
+	wantCode(t, f.svc.ClearOutput(info.ID, 1), app.CodeNotFound)
+}
+
+// Red if the cleared offset wins over the start of the retained output.
+func TestClearOutputBelowTheBuffer(t *testing.T) {
+	t.Parallel()
+	f, info, att, feed := fed(t)
+	feed <- []byte("0123456789")
+	f.waitOutput(info.ID, att, "0123456789")
+	check(t, f.svc.ClearOutput(info.ID, 5))
+	check(t, f.svc.Detach(info.ID))
+	all := pattern(app.ReplayBytes + 300_000)
+	feed <- all
+	f.produced(info.ID, 10+len(all))
+	f.autoAck()
+	res := f.attach(info.ID, 0)
+	if from, want := f.replayFrom(info.ID, res.Att), uint64(10+len(all)-app.ReplayBytes); from != want {
+		t.Errorf("replayFrom = %d, want %d", from, want)
+	}
+}

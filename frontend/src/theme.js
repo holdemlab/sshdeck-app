@@ -105,6 +105,24 @@ export function xtermTheme(flavour) {
 
 const ALIASES = { subtext: 'subtext0', overlay: 'overlay1', surface: 'surface2' };
 
+// mix puts share of one #rrggbb colour into another.
+const mix = (colour, into, share) => '#' + [1, 3, 5].map((i) => {
+  const [a, b] = [colour, into].map((c) => parseInt(c.slice(i, i + 2), 16));
+  return Math.round(a * share + b * (1 - share)).toString(16).padStart(2, '0');
+}).join('');
+
+// searchColours marks the matches of the search, the shown one apart.
+export function searchColours(flavour) {
+  const p = palettes[flavour];
+  return {
+    matchBackground: p.surface1,
+    matchOverviewRuler: p.overlay1,
+    activeMatchBackground: mix(p.peach, p.base, 0.4),
+    activeMatchBorder: p.peach,
+    activeMatchColorOverviewRuler: p.peach,
+  };
+}
+
 export function markColor(name, flavour) {
   if (!name || name === 'none') return '';
   if (/^#[0-9a-f]{6}$/i.test(name)) return name;

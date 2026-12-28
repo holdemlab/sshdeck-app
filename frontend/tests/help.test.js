@@ -60,8 +60,8 @@ test('only the guide has blocks for one platform, and both languages mark the sa
 test('helpBlocks leaves out what belongs to another platform', () => {
   for (const lang of ['en', 'uk']) {
     const all = help[lang].guide.blocks;
-    assert.equal(all.length, 40, lang);
-    for (const [platform, count] of [['linux', 33], ['android', 33], [undefined, 26], ['plan9', 26]]) {
+    assert.equal(all.length, 51, lang);
+    for (const [platform, count] of [['linux', 43], ['android', 35], [undefined, 27], ['plan9', 27]]) {
       const got = texts.helpBlocks(lang, 'guide', platform);
       const want = all.filter((b) => !b.on || b.on === platform);
       assert.equal(got.length, count, `${lang} ${platform}`);
@@ -75,12 +75,13 @@ test('helpBlocks leaves out what belongs to another platform', () => {
   assert.ok(headings('android').includes('Extra keys') && headings('android').includes('In the background'));
   assert.ok(!headings('android').includes('Tray icon'));
   assert.ok(headings('linux').includes('Tray icon') && !headings('linux').includes('Extra keys'));
+  assert.ok(headings('linux').includes('Terminal menu') && !headings('android').includes('Terminal menu'));
 });
 
 // The guide matches the app: it quotes nothing but what the interface says.
 test('every quoted phrase of the guide is a label of the interface', () => {
-  for (const [lang, quoted, tray] of [['en', /"([^"]*)"/g, ['Show', 'Hide', 'Quit']],
-    ['uk', /«([^»]*)»/g, ['Показати', 'Приховати', 'Закрити']]]) {
+  for (const [lang, quoted, tray] of [['en', /"([^"]*)"/g, ['Show', 'Hide', 'Quit', 'Update…']],
+    ['uk', /«([^»]*)»/g, ['Показати', 'Приховати', 'Закрити', 'Оновити…']]]) {
     const labels = new Set([...Object.values(messages[lang]), ...tray]);
     const phrases = help[lang].guide.blocks.flatMap((b) => [...(b.h ?? b.p).matchAll(quoted)].map((m) => m[1]));
     assert.ok(phrases.length > 30, `${lang}: only ${phrases.length} quoted phrases`);

@@ -6,12 +6,25 @@ import { reconcile } from './reconcile.js';
 import { replayOf } from './stream.js';
 import { applyModifiers, createModifiers, keySequence, layoutSequence } from './keys.js';
 import { setLanguage, t } from './i18n.js';
+import { actionOf } from './hotkeys.js';
+import { openMenuAt } from './components/Menu.js';
+import { cutLength, logText } from './termtext.js';
 import { cssVars, loadFont, resolveTheme } from './theme.js';
-import { readClipboard, writeClipboard } from './clipboard.js';
+import { readClipboard, tooLongForGTK, writeClipboard } from './clipboard.js';
+import { osc52Text } from './osc52.js';
+import { createLatest } from './queue.js';
 
 const PHONE_WIDTH = 720;
 const POLL_MS = 3000;
 const RESUME_GAP_MS = 500;
+const SIZE_SAVE_MS = 400; // after the last change of the font size
+const WHEEL_STEP_MS = 40;
+// The distance of one step of the wheel, in pixels, and of one line. A notch is
+// at least that: WebKitGTK sends height^(2/3), 58 in the lowest window.
+const WHEEL_NOTCH_PX = 40;
+const WHEEL_PAUSE_MS = 200; // ends a gesture
+// the key with which xterm selects although a program uses the mouse
+const FORCE_KEY = /^Mac/.test(globalThis.navigator?.platform) ? 'altKey' : 'shiftKey';
 
 export function createController(api, { win = window, doc = document } = {}) {
   const store = createStore(reducer, initialState());
@@ -21,16 +34,20 @@ export function createController(api, { win = window, doc = document } = {}) {
   // What only the views care about.
   const ui = createStore((s, change) => ({ ...s, ...change }), {
     layout: layoutOf(),
+    width: win.innerWidth,
     touch: coarse.matches,
     flavour: resolveTheme('auto', dark.matches),
     lang: String(navigator.language).toLowerCase().startsWith('uk') ? 'uk' : 'en',
     connecting: {}, // configId → true while a connect call runs
     menu: null,
+    find: null, // the tab whose history is searched
     confirm: null,
     help: null, // the open help topic
     tunnels: false,
     forwardTick: 0,
     mods: { ctrl: 'off', alt: 'off' },
+    // busy: '', 'checking', 'installing' or 'restarting'; found: the last answer
+    update: { busy: '', found: null },
     bootError: '',
   });
   const modifiers = createModifiers();
@@ -42,6 +59,10 @@ export function createController(api, { win = window, doc = document } = {}) {
   let pasting = false;
   let terminalFont = ''; // the family the terminals use: loaded, or none
   let fontTurn = 0; // the newest start or save that loads a font
+  let sizeTimer = 0; // a font size that is not saved yet
+  let wheeled = 0; // when the wheel last changed the size
+  const wheel = { sum: 0, at: 0 }; // the distance of the gesture so far
+  let written = Promise.resolve(); // the writes of the settings so far
 
   const tab = (id) => store.getState().tabs.find((x) => x.id === id);
   const activeTab = () => tab(store.getState().active);
@@ -91,6 +112,17 @@ export function createController(api, { win = window, doc = document } = {}) {
 
   // ---- terminals and streams ----
 
+  // What programs copy: one write at a time for the page, then only the newest,
+  // so that a flood of them neither piles up nor ends with an older text.
+  const programCopy = createLatest(writeClipboard);
+
+  // What the user copies is newer than any text of a program that still waits.
+  async function userCopy(text) {
+    if (store.getState().boot?.platform === 'linux' && tooLongForGTK(text)) throw new Error(t('ctx.copyTooLong'));
+    programCopy.drop();
+    return writeClipboard(text);
+  }
+
   const terminals = createTerminals({
     api,
     onError: fail,
@@ -106,23 +138,57 @@ export function createController(api, { win = window, doc = document } = {}) {
     // false keeps xterm from handling the event.
     onKey(entry, e) {
       if (e.type === 'keyup') return true;
+      const action = e.type === 'keydown' && actionOf(store.getState().boot?.settings.hotkeys ?? {}, e);
+      if (action && actions[action](entry) !== false) {
+        e.preventDefault();
+        return false;
+      }
       const data = layoutSequence(e);
       if (data !== null) {
         e.preventDefault(); // so no keypress or text follows
         if (e.type === 'keydown') entry.term.input(data);
         return false;
       }
-      if (e.type !== 'keydown' || !e.ctrlKey || !e.shiftKey || e.altKey) return true;
-      if (e.code === 'KeyC') {
-        const text = entry.term.getSelection();
-        if (text) writeClipboard(text).catch(fail);
-      } else if (e.code === 'KeyV') {
-        paste(entry.id);
-      } else {
-        return true;
+      return true;
+    },
+    onPointer(entry, e) {
+      if (e.type === 'pointerdown') entry.pointer = e.pointerType;
+      // The pointer of the click decides, not the device: a finger keeps the
+      // long press. WebKitGTK does not name it on the contextmenu event.
+      if (e.type === 'pointerdown' || (e.pointerType || entry.pointer) === 'touch') return;
+      if (e.type === 'mousedown' && e.button !== 2) return;
+      const { term } = entry;
+      // a program that uses the mouse keeps the plain right click
+      const ours = term.modes.mouseTrackingMode === 'none' || term.hasSelection() || e[FORCE_KEY];
+      if (e.type === 'contextmenu') {
+        e.preventDefault();
+        e.stopPropagation();
+        if (ours) openTerminalMenu(entry, { x: e.clientX, y: e.clientY });
+      } else if (ours) {
+        e.stopPropagation(); // neither reported nor taken as typing, which drops the selection
       }
-      e.preventDefault();
-      return false;
+    },
+    onCopy: (entry) => copySelection(entry).catch(fail),
+    onClipboard(entry, data) {
+      if (!store.getState().boot?.settings.programClipboard) return;
+      // a window in use: the active tab of a visible window that has the keyboard
+      if (store.getState().active !== entry.id || doc.visibilityState !== 'visible' || !doc.hasFocus()) return;
+      const text = osc52Text(data);
+      if (text !== null) programCopy.set(text); // a failure is silent
+    },
+    onWheel(e) {
+      if (!e.ctrlKey || !store.getState().boot?.settings.wheelZoom) return;
+      e.preventDefault(); // no scroll, no zoom of the page
+      e.stopPropagation();
+      const delta = e.deltaY * [1, WHEEL_NOTCH_PX, WHEEL_NOTCH_PX][e.deltaMode]; // pixels, lines, pages
+      if (e.timeStamp - wheel.at > WHEEL_PAUSE_MS || delta * wheel.sum < 0) wheel.sum = 0;
+      wheel.at = e.timeStamp;
+      wheel.sum += delta;
+      if (Math.abs(wheel.sum) < WHEEL_NOTCH_PX) return;
+      wheel.sum = 0;
+      if (e.timeStamp - wheeled < WHEEL_STEP_MS) return;
+      wheeled = e.timeStamp;
+      zoom(delta < 0 ? 1 : -1);
     },
   });
 
@@ -137,6 +203,8 @@ export function createController(api, { win = window, doc = document } = {}) {
     // must leave the modes of a running vim or tmux alone.
     if (tab(info.id)?.state === 'closed' && info.state !== 'closed') terminals.newConnection(info.id);
     dispatch({ type: 'tab/info', info });
+    // quit as it should be: nothing is left to read in its tab
+    if (info.state === 'closed' && !info.reason && tab(info.id)?.kind === 'editor') editorEnded(info.id);
   }
 
   function perform(entry, action) {
@@ -181,6 +249,8 @@ export function createController(api, { win = window, doc = document } = {}) {
       entry.replayEnd = replay.end;
       entry.clearAt = replay.clearAt;
     }
+    // Every attachment begins with what there was already: at least a replay.
+    if (ev.kind === 'state' && typeof ev.replayFrom === 'number') entry.liveFrom = ev.info.offset;
     for (const action of entry.stream.handle(ev)) perform(entry, action);
   }
 
@@ -194,7 +264,12 @@ export function createController(api, { win = window, doc = document } = {}) {
     try {
       do {
         entry.again = false;
-        const result = await api.attach(id, entry.stream.offset);
+        const { liveFrom } = entry;
+        entry.liveFrom = Infinity; // until the new attachment says where it begins
+        const result = await api.attach(id, entry.stream.offset).catch((err) => {
+          if (entry.liveFrom === Infinity) entry.liveFrom = liveFrom; // the old one goes on
+          throw err;
+        });
         if (terminals.get(id) !== entry) return;
         entry.stream.attached(result);
         // Events of this attachment are newer than the result.
@@ -283,7 +358,45 @@ export function createController(api, { win = window, doc = document } = {}) {
     }
   }
 
-  const disconnect = (id) => api.disconnect(id).then(applyInfo, fail);
+  const editorsOf = (id) => store.getState().tabs.filter((x) => x.parent === id);
+  const isEditing = (id) => editorsOf(id).some((x) => x.state === 'connected');
+  // the service closes and forgets the editors of a session it disconnects
+  async function disconnect(id) {
+    if (isEditing(id) && !await confirm({
+      title: t('action.disconnect'), text: t('edit.parentText', tab(id).name), ok: t('action.disconnect'), danger: true,
+    })) return;
+    try {
+      applyInfo(await api.disconnect(id));
+    } catch (err) {
+      fail(err);
+      return;
+    }
+    for (const editor of editorsOf(id)) await dropTab(editor.id);
+  }
+
+  // The found file opens in an editor of its machine, in a tab of its own.
+  async function openEditor(id, hit) {
+    const { term } = terminals.get(id);
+    const info = await api.openEditor(id, hit.path, hit.line, term.cols, term.rows);
+    if (store.getState().dialog?.type === 'findFiles') dispatch({ type: 'dialog', dialog: null });
+    openSession(info);
+  }
+
+  // afterEditor goes back to the tab an editor was opened from, and to its
+  // results unless something else waits for an answer there.
+  function afterEditor(parent) {
+    const shell = tab(parent);
+    if (!shell) return;
+    activate(parent);
+    const { confirm: asked, help, fileSearch } = ui.getState();
+    if (shell.state !== 'connected' || store.getState().dialog || asked || help || shell.prompt) return;
+    if (fileSearch?.tabId === parent) openDialog({ type: 'findFiles', tabId: parent });
+  }
+
+  async function editorEnded(id) {
+    const { parent } = tab(id);
+    if (!closed.has(id) && await dropTab(id)) afterEditor(parent);
+  }
   // The result may be older than the events that follow it: attaching again
   // brings the current state.
   const reconnect = (id) => api.reconnect(id).then(() => attach(id), fail);
@@ -291,23 +404,37 @@ export function createController(api, { win = window, doc = document } = {}) {
   async function closeTab(id) {
     const target = tab(id);
     if (!target) return;
+    const editor = target.kind === 'editor';
     if (target.state === 'connecting' || target.state === 'connected') {
+      const text = editor ? 'edit.closeText' : isEditing(id) ? 'edit.parentText' : 'close.text';
       const yes = await confirm({
-        title: t('close.title'), text: t('close.text', target.name), ok: t('close.ok'), danger: true,
+        title: t('close.title'), text: t(text, target.name), ok: t('close.ok'), danger: true,
       });
       if (!yes) return;
     }
+    for (const x of editorsOf(id)) await dropTab(x.id);
+    if (await dropTab(id) && editor) afterEditor(target.parent);
+  }
+
+  // dropTab forgets a session and its tab; false when there was none to drop.
+  async function dropTab(id) {
+    const target = tab(id);
+    if (!target) return false;
     closed.add(id);
     if (target.state !== 'gone') {
       try {
         await api.closeSession(id);
       } catch (err) {
-        if (err.code !== 'E_NOT_FOUND') return fail(err);
+        if (err.code !== 'E_NOT_FOUND') {
+          fail(err);
+          return false;
+        }
       }
     }
     if (store.getState().active === id) ui.dispatch({ tunnels: false });
     dispatch({ type: 'tab/close', id });
     terminals.dispose(id);
+    return true;
   }
 
   async function reply(id, prompt, call) {
@@ -327,11 +454,103 @@ export function createController(api, { win = window, doc = document } = {}) {
 
   // ---- keys ----
 
+  // What the hotkeys do, by the ids of HOTKEY_ACTIONS. false leaves the key to
+  // the program.
+  const actions = {
+    copy(entry) {
+      if (!entry.term.getSelection()) return false;
+      copySelection(entry).catch(fail);
+    },
+    paste: (entry) => paste(entry.id),
+    fontLarger: () => zoom(1),
+    fontSmaller: () => zoom(-1),
+    find: (entry) => openFind(entry.id),
+  };
+
+  // The selection goes once the text is in the clipboard.
+  async function copySelection(entry) {
+    const text = entry.term.getSelection();
+    await userCopy(text);
+    if (entry.term.getSelection() === text) entry.term.clearSelection();
+  }
+
+  async function cut(entry) {
+    const text = entry.term.getSelection();
+    const length = cutLength(entry.term);
+    if (!length) return;
+    await userCopy(text);
+    // output may have moved the cursor meanwhile
+    if (tab(entry.id)?.state !== 'connected' || entry.term.getSelection() !== text || cutLength(entry.term) !== length) return;
+    entry.term.clearSelection();
+    entry.input.push('\x7f'.repeat(length));
+    entry.term.scrollToBottom();
+  }
+
+  const savingLog = new Set(); // tab ids
+
+  async function saveLog(entry) {
+    if (savingLog.has(entry.id)) return;
+    savingLog.add(entry.id);
+    try {
+      const { buffer } = entry.term;
+      // a full-screen program has no history here; tmux has its own
+      const history = buffer.active.type === 'alternate' ? await api.tmuxHistory(entry.id).catch(() => '') : '';
+      const full = buffer.active.type === 'alternate';
+      const name = await api.saveLog(entry.id, logText(buffer, history));
+      toast('info', t(!full ? 'log.saved' : history ? 'log.savedTmux' : 'log.savedScreen', name));
+    } finally {
+      savingLog.delete(entry.id);
+    }
+  }
+
+  function openFind(id) {
+    ui.dispatch({ find: id });
+    doc.querySelector('[data-testid=find-input]')?.select(); // open already
+  }
+
+  function closeFind(id) {
+    ui.dispatch({ find: null });
+    terminals.get(id)?.term.focus();
+  }
+
+  function openTerminalMenu(entry, at) {
+    const { id, term } = entry;
+    const connected = tab(id)?.state === 'connected';
+    const item = (testid, label, icon, rest) => ({ id: testid, label: t(label), icon, ...rest });
+    openMenuAt({ ui }, at, [
+      item('ctx-copy', 'ctx.copy', 'copy',
+        { disabled: !term.hasSelection(), onSelect: () => copySelection(entry).catch(fail) }),
+      item('ctx-paste', 'ctx.paste', 'paste', { disabled: !connected, onSelect: () => paste(id) }),
+      item('ctx-cut', 'ctx.cut', 'cut',
+        { disabled: !connected || !cutLength(term), onSelect: () => cut(entry).catch(fail) }),
+      item('ctx-find', 'ctx.find', 'search', {
+        items: [
+          item('ctx-find-history', 'ctx.findHistory', 'search', { onSelect: () => openFind(id) }),
+          item('ctx-find-files', 'ctx.findFiles', 'search',
+            { disabled: !connected || tab(id).kind === 'editor', onSelect: () => openDialog({ type: 'findFiles', tabId: id }) }),
+        ],
+      }),
+      item('ctx-terminal', 'ctx.terminal', 'terminal', {
+        items: [
+          item('ctx-reset', 'ctx.reset', 'refresh', { onSelect: () => terminals.resetModes(id) }),
+          item('ctx-reset-clear', 'ctx.resetClear', 'trash', {
+            onSelect: () => terminals.clear(id, (offset) => api.clearOutput(id, offset).catch(fail)),
+          }),
+        ],
+      }),
+      item('ctx-save-log', 'ctx.saveLog', 'import', { onSelect: () => saveLog(entry).catch(fail) }),
+    ], () => term.focus());
+  }
+
   async function paste(id) {
     const entry = terminals.get(id);
     if (!entry) return;
     try {
       const text = await readClipboard();
+      if (!text) {
+        toast('info', t('keybar.pasteEmpty'));
+        return;
+      }
       pasting = true; // a paste does not use up an armed modifier
       try {
         entry.term.paste(text);
@@ -424,16 +643,106 @@ export function createController(api, { win = window, doc = document } = {}) {
     return () => { if (!ok) toast('error', t('settings.fontFailed', name)); };
   }
 
+  // inTurn runs the writes one after another: the last choice stays.
+  function inTurn(write) {
+    const done = written.then(write);
+    written = done.catch(() => {});
+    return done;
+  }
+
+  // zoom changes the font size of every terminal at once and saves it later.
+  function zoom(step) {
+    const { settings, language } = store.getState().boot;
+    const fontSize = Math.min(32, Math.max(8, settings.fontSize + step));
+    if (fontSize === settings.fontSize) return;
+    dispatch({ type: 'settings', settings: { ...settings, fontSize }, language });
+    appearance();
+    clearTimeout(sizeTimer);
+    sizeTimer = setTimeout(flushFontSize, SIZE_SAVE_MS);
+  }
+
+  function flushFontSize() {
+    if (!sizeTimer) return;
+    clearTimeout(sizeTimer);
+    sizeTimer = 0;
+    const size = store.getState().boot.settings.fontSize;
+    inTurn(() => api.setFontSize(size)).catch(fail);
+  }
+
   async function saveSettings(form) {
-    // The default keys may have changed since the page started.
-    const { settings } = await api.boot(navigator.language);
-    const saved = await api.saveSettings({ ...settings, ...form }, navigator.language);
+    flushFontSize(); // before the form, whose size is the one that stays
+    const saved = await inTurn(async () => {
+      // The default keys may have changed since the page started.
+      const { settings } = await api.boot(navigator.language);
+      return api.saveSettings({ ...settings, ...form }, navigator.language);
+    });
     // Saved: the page knows at once, only the terminals wait for the font.
     dispatch({ type: 'settings', settings: saved.settings, language: saved.language });
     const report = await useFont(saved.settings.fontFamily);
     if (!report) return; // a newer save applies its own
     appearance();
     report();
+  }
+
+  function setSidebar(width, collapsed) {
+    const { settings, language } = store.getState().boot;
+    dispatch({ type: 'settings', settings: { ...settings, sidebarWidth: width, sidebarCollapsed: collapsed }, language });
+    inTurn(() => api.setSidebar(width, collapsed)).catch(fail);
+  }
+
+  // ---- updates ----
+
+  const setUpdate = (change) => ui.dispatch({ update: { ...ui.getState().update, ...change } });
+
+  // A refused update is not E_BUSY's usual case, a session.
+  const updateFailed = (err) => (err.code === 'E_BUSY' ? toast('error', t('update.busy')) : fail(err));
+
+  async function checkUpdate() {
+    setUpdate({ busy: 'checking' });
+    try {
+      setUpdate({ busy: '', found: await api.checkUpdate() });
+    } catch (err) {
+      setUpdate({ busy: '', found: null });
+      updateFailed(err);
+    }
+  }
+
+  async function installUpdate() {
+    const { found } = ui.getState().update;
+    const yes = await confirm({
+      title: t('update.confirmTitle'),
+      text: t(found.package ? 'update.confirmTextPackage' : 'update.confirmText', found.version),
+      ok: t('update.install'), danger: true,
+    });
+    if (!yes) return;
+    setUpdate({ busy: 'installing' });
+    try {
+      await api.installUpdate();
+      setUpdate({ busy: 'restarting' }); // the buttons stay disabled: the app is going
+    } catch (err) {
+      setUpdate({ busy: '' });
+      updateFailed(err);
+    }
+  }
+
+  function openDialog(dialog) {
+    ui.dispatch({ menu: null, help: null });
+    dispatch({ type: 'dialog', dialog });
+  }
+
+  // The tray's item: About, and the same question as its button when the page
+  // knows the version. An open form or question is left alone.
+  function requestUpdate() {
+    const { busy, found } = ui.getState().update;
+    const { boot, dialog } = store.getState();
+    if (!boot) return;
+    const { confirm: asked, help } = ui.getState();
+    if (dialog || asked || help || activeTab()?.prompt) {
+      toast('info', found?.available ? t('update.fromTray', found.version) : t('update.closeWindow'));
+      return;
+    }
+    openDialog({ type: 'settings', section: 'about' });
+    if (found?.available && found.inPlace && !busy) installUpdate();
   }
 
   async function boot() {
@@ -447,6 +756,10 @@ export function createController(api, { win = window, doc = document } = {}) {
       let report = first ? await font : null;
       dispatch({ type: 'boot', boot: snapshot });
       appearance();
+      // The check at start: nothing waits for it, and it says nothing.
+      if (first && snapshot.canUpdate) {
+        api.autoCheckUpdate().then((found) => { if (found.available) setUpdate({ found }); }, () => {});
+      }
       for (const warning of snapshot.warnings) toast('error', warning);
       const attached = Promise.all(snapshot.sessions.map((s) => attach(s.id)));
       if (!first) {
@@ -462,11 +775,13 @@ export function createController(api, { win = window, doc = document } = {}) {
 
   function start() {
     api.onSession(onEvent);
+    api.onUpdate(requestUpdate);
     appearance();
     dark.addEventListener('change', appearance);
     coarse.addEventListener('change', () => ui.dispatch({ touch: coarse.matches }));
-    win.addEventListener('resize', () => ui.dispatch({ layout: layoutOf() }));
+    win.addEventListener('resize', () => ui.dispatch({ layout: layoutOf(), width: win.innerWidth }));
     win.addEventListener('pageshow', resume);
+    win.addEventListener('pagehide', flushFontSize);
     doc.addEventListener('visibilitychange', resume);
     setInterval(poll, POLL_MS);
     // A page that went away with the backup dialog open left the file in Go.
@@ -477,15 +792,12 @@ export function createController(api, { win = window, doc = document } = {}) {
   return {
     api, store, ui, terminals, start, toast, fail, describe, confirm, confirmPublic,
     connect, openEntry, openLocal, activate, disconnect, reconnect, closeTab, answer, cancelPrompt,
-    pressKey, saveSettings, boot, toggleTunnels,
+    pressKey, saveSettings, setSidebar, boot, toggleTunnels, closeFind,
+    checkUpdate, installUpdate, requestUpdate, openDialog, openEditor,
     setTree: (tree) => dispatch({ type: 'tree', tree }),
-    openDialog: (dialog) => {
-      ui.dispatch({ menu: null, help: null });
-      dispatch({ type: 'dialog', dialog });
-    },
     closeDialog: () => dispatch({ type: 'dialog', dialog: null }),
     openHelp: (help) => ui.dispatch({ help }),
     closeHelp: () => ui.dispatch({ help: null }),
-    copy: (text) => writeClipboard(text),
+    copy: userCopy,
   };
 }

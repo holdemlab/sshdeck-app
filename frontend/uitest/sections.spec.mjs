@@ -7,6 +7,7 @@ import { test, expect, id, load, connect, visible, tabs, isPhone, sidebar, openS
 
 const SECTIONS = {
   general: ['s-language', 's-theme', 's-font-size', 's-font', 's-scrollback'],
+  hotkeys: ['s-wheel-zoom', 'hotkey-copy', 'hotkey-paste', 'hotkey-fontLarger', 'hotkey-fontSmaller', 'hotkey-find', 'hotkeys-reset'],
   connection: ['s-timeout', 's-keepalive', 's-agent', 's-shell'],
   security: ['s-remember', 's-forget-secrets', 's-export', 's-import'],
   hosts: ['known-host-row', 'known-host-forget'],
@@ -55,9 +56,9 @@ const controls = (page, name) => panel(page, name).evaluate((el, known) =>
   [...el.querySelectorAll('[data-testid]')].map((x) => x.dataset.testid).filter((t) => known.includes(t)),
 Object.values(SECTIONS).flat());
 
-for (const [lang, titles] of [['en', ['General', 'Connection', 'Security', 'Known hosts', 'About']],
-  ['uk', ['Загальне', 'З’єднання', 'Безпека', 'Відомі хости', 'Про програму']]]) {
-  test(`${lang}: five sections, each with exactly its own controls`, async ({ page, app }) => {
+for (const [lang, titles] of [['en', ['General', 'Hotkeys', 'Connection', 'Security', 'Known hosts', 'About']],
+  ['uk', ['Загальне', 'Гарячі клавіші', 'З’єднання', 'Безпека', 'Відомі хости', 'Про програму']]]) {
+  test(`${lang}: six sections, each with exactly its own controls`, async ({ page, app }) => {
     await addHosts(app, 1);
     await preset(page, app.url, { language: lang });
     await openSettings(page);
@@ -101,7 +102,8 @@ test('the menu is a tab list worked with the keyboard', async ({ page }, info) =
   }
   await page.evaluate(() => window.addEventListener('keydown', (e) => { window.lastKey = e; }, true));
   const consumed = () => page.evaluate(() => window.lastKey.defaultPrevented);
-  for (const [key, name] of [['ArrowDown', 'connection'], ['ArrowRight', 'security'], ['ArrowDown', 'hosts'],
+  for (const [key, name] of [['ArrowDown', 'hotkeys'], ['ArrowRight', 'connection'], ['ArrowRight', 'security'],
+    ['ArrowDown', 'hosts'],
     ['ArrowDown', 'about'], ['ArrowDown', 'general'], ['ArrowUp', 'about'], ['ArrowLeft', 'hosts'], ['Home', 'general'],
     ['End', 'about'], ['ArrowRight', 'general']]) {
     await page.keyboard.press(key);

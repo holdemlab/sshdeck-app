@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"os/exec"
 	"path"
 	"strings"
@@ -34,6 +35,7 @@ type SessionInfo struct {
 	Att      uint64  `json:"att"`      // current attachment number; 0 when detached
 	Color    string  `json:"color"`    // colour of the tree entry at open time
 	Prompt   *Prompt `json:"prompt"`   // null when none
+	Parent   uint64  `json:"parent"`   // of an editor: its session; 0 otherwise
 }
 
 // meta is what the app knows about a session beyond the core. Guarded by
@@ -42,8 +44,11 @@ type meta struct {
 	configID string
 	name     string
 	color    string
-	att      *attachment // nil while detached
-	connFrom uint64      // output offset at the last Reconnect
+	att      *attachment        // nil while detached
+	connFrom uint64             // output offset at the last Reconnect
+	cleared  uint64             // output below this is not replayed
+	find     context.CancelFunc // ends the running file search; nil without one
+	parent   session.ID         // of an editor: the session it was opened from
 }
 
 func (m *meta) retire() {
@@ -64,11 +69,14 @@ func (m *meta) info(i session.Info) SessionInfo {
 		kind = "tunnel"
 	case session.KindLocal:
 		kind = "local"
+	case session.KindCommand:
+		kind = "editor"
 	}
 	out := SessionInfo{
 		ID: uint64(i.ID), Kind: kind, Name: m.name, ConfigID: m.configID,
 		State: i.State.String(), Reason: i.Reason, Route: i.Route, Cols: i.Cols, Rows: i.Rows,
 		Offset: i.Offset, ConnFrom: m.connFrom, Att: att, Color: m.color,
+		Parent: uint64(i.Parent),
 	}
 	if i.Prompt != nil {
 		out.Prompt = toPrompt(*i.Prompt)
@@ -272,8 +280,27 @@ func (s *Service) reconnect(id session.ID, update *session.Spec, color, configID
 	return nil
 }
 
+// ClearOutput forgets the output of a session below offset for pages that
+// attach later. It never moves back and never beyond the output produced.
+func (s *Service) ClearOutput(id, offset uint64) error {
+	s.sessMu.Lock()
+	defer s.sessMu.Unlock()
+	m := s.meta[session.ID(id)]
+	if m == nil {
+		return errNoSession()
+	}
+	i, err := s.mgr.Info(session.ID(id))
+	if err != nil {
+		return coreError(err, CodeInternal)
+	}
+	m.cleared = max(m.cleared, min(offset, i.Offset))
+	return nil
+}
+
 // Disconnect ends the connection; the session stays listed and attached.
 func (s *Service) Disconnect(id uint64) (SessionInfo, error) {
+	_ = s.CancelFindFiles(id) // ended by the user, not lost
+	s.closeEditors(session.ID(id))
 	if err := s.mgr.Close(session.ID(id)); err != nil {
 		return SessionInfo{}, coreError(err, CodeInternal)
 	}
@@ -285,6 +312,7 @@ func (s *Service) CloseSession(id uint64) error {
 	s.sessMu.Lock()
 	m := s.meta[session.ID(id)]
 	if m != nil {
+		m.stopFind()
 		m.retire()
 		delete(s.meta, session.ID(id))
 	}
@@ -292,6 +320,7 @@ func (s *Service) CloseSession(id uint64) error {
 	if m == nil {
 		return errNoSession()
 	}
+	s.closeEditors(session.ID(id))
 	return coreError(s.mgr.Remove(session.ID(id)), CodeInternal)
 }
 

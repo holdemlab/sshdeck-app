@@ -15,6 +15,10 @@
         "p": "The button at the end of a row opens its menu: edit or delete, and for a folder also add a session or a folder inside it. The search field above the list filters the sessions as you type."
       },
       {
+        "p": "The button at the top of the session list hides it; the button on the narrow strip that stays brings it back. Drag the right edge of the list to change its width, or focus the edge and use the arrow keys. The list can take up to 15% of the window, and is never forced below its usual width. Both are remembered.",
+        "on": "linux"
+      },
+      {
         "p": "On Linux, \"Local shell\" in the \"Add\" menu opens a terminal on this computer. \"Import from sshdeck\" copies the sessions of the terminal sshdeck. The menu and the welcome screen offer it only while your own list is still empty and the terminal sshdeck on this computer has sessions.",
         "on": "linux"
       },
@@ -70,12 +74,48 @@
         "p": "The cross on a tab closes it. If the session is still connected, the app asks first, because closing ends the connection. A tab that waits for your answer is marked."
       },
       {
-        "p": "On a computer a click with the middle mouse button closes a tab too. In the terminal Ctrl+Shift+C copies the selected text and Ctrl+Shift+V pastes.",
+        "p": "On a computer a click with the middle mouse button closes a tab too. In the terminal Ctrl+Shift+C copies the selected text, Ctrl+Shift+V pastes, and Ctrl+PgUp and Ctrl+PgDn make the font larger and smaller, as does Ctrl with the mouse wheel. \"Settings\", \"Hotkeys\" changes these keys, switches the wheel off and restores the defaults. A hotkey needs Ctrl or Alt, or is a function key, and works while the terminal has the keyboard.",
         "on": "linux"
       },
       {
         "p": "On a phone these actions are in the \"More actions\" menu, and \"Show sessions\" opens the list of sessions.",
         "on": "android"
+      },
+      {
+        "p": "\"Find file\" in the \"More actions\" menu searches the machine the tab is on by file name, by content, or both. It only reads, shows at most 1000 results and stops after 30 seconds. The machine needs sh, find and grep.",
+        "on": "android"
+      },
+      {
+        "h": "Terminal menu",
+        "on": "linux"
+      },
+      {
+        "p": "A right click in the terminal opens its menu. \"Copy\" and \"Paste\" work with the clipboard. \"Cut\" works only on what you have typed: when the selection ends at the cursor on the command line, it is copied and deleted. Output of a program cannot be cut.",
+        "on": "linux"
+      },
+      {
+        "p": "\"Find\", \"Search in the terminal history\" (Ctrl+Shift+F) opens a search over the text the terminal keeps: Enter goes to the next match, Shift+Enter to the previous one, Esc closes it.",
+        "on": "linux"
+      },
+      {
+        "p": "\"Terminal\", \"Reset\" puts the terminal back in order after a program left it garbled; \"Reset and clear\" also removes the scrollback. Neither types anything into the shell. A full-screen program does not notice a reset: most redraw with Ctrl+L, in tmux detach and attach again. \"Save session to a log\" writes the text the terminal keeps to a file you choose, once. In tmux it also takes the history of the pane in front from tmux, which keeps 2000 lines unless its history-limit says otherwise.",
+        "on": "linux"
+      },
+      {
+        "p": "While a program such as tmux or vim uses the mouse, the right click goes to that program. Hold Shift to open the terminal menu instead.",
+        "on": "linux"
+      },
+      {
+        "p": "\"Find\", \"Search in the file system\" opens \"Find file\". It searches the machine the tab is on: this computer for a local shell, the server for an SSH session. It only reads, shows at most 1000 results and stops after 30 seconds. Give a folder to start at, a file name, a text the files must contain, or both. Without \"Shell pattern (*, ?)\" the name is taken literally; a content \"Regular expression\" is a POSIX extended one. \"Ignore folders\" takes folder names or full paths, separated by a colon. Searching letters outside ASCII without \"Match case\", as whole words or as a regular expression needs a UTF-8 locale on that machine; where there is none, the search says so. The machine needs sh, find and grep. The folder button lists the folders of that machine to choose from. \"All encodings\" also finds text with letters outside ASCII written in single-byte code pages such as Windows-1251 or KOI8-U; it needs \"Match case\", and for content no \"Whole words\" and no \"Regular expression\". UTF-16 files are not covered.",
+        "on": "linux"
+      },
+      {
+        "p": "A click on a result, or Enter on it, opens the file in the editor of that machine, at the line where the editor can: the editor from the settings of sshdeck, else VISUAL or EDITOR there, else nano or vi. It runs in a tab of its own; when you quit it, the list of results is back. The search itself never changes files.",
+        "on": "linux"
+      },
+      {
+        "p": "Programs such as tmux and vim can put text into the clipboard themselves when they send it to the terminal (OSC 52), while its tab is open and the window is in use. They can never read the clipboard. You can switch this off in the settings.",
+        "on": "linux"
       },
       {
         "h": "Extra keys",
@@ -98,7 +138,7 @@
         "on": "linux"
       },
       {
-        "p": "A right click on the icon opens its menu: \"Show\", \"Hide\" and \"Quit\". \"Quit\" ends the app and closes every session.",
+        "p": "A right click on the icon opens its menu: \"Show\", \"Hide\" and \"Quit\". \"Quit\" ends the app and closes every session. When a newer version is known, the icon gets a mark and the menu names the version and has \"Update…\", which asks before it installs.",
         "on": "linux"
       },
       {
@@ -118,11 +158,14 @@
         "h": "Settings"
       },
       {
-        "p": "\"General\": the language, the theme, the terminal font, its size and the number of scrollback lines. \"Connection\": the connect timeout and the keepalive interval. \"Security\": remembered passwords and the backup. \"Known hosts\": the servers you have trusted. Changes take effect when you press \"Save\"."
+        "p": "\"General\": the language, the theme, the terminal font, its size and the number of scrollback lines. \"Hotkeys\": the keys of the terminal and the mouse wheel. \"Connection\": the connect timeout and the keepalive interval. \"Security\": remembered passwords and the backup. \"Known hosts\": the servers you have trusted. Changes take effect when you press \"Save\"."
       },
       {
         "p": "On Linux, \"Connection\" also has \"Use ssh-agent\" and the shell for local tabs.",
         "on": "linux"
+      },
+      {
+        "p": "sshdeck looks for a newer version once at start; \"General\" has the switch. \"About\" checks at once: where this copy can replace itself, it installs the update after you confirm; otherwise it opens the release page."
       },
       {
         "h": "In the background",
@@ -152,6 +195,10 @@
       },
       {
         "p": "Кнопка в кінці рядка відкриває його меню: редагувати або видалити, а для теки ще й додати сесію чи теку всередину. Поле пошуку над списком відбирає сесії, поки ви друкуєте."
+      },
+      {
+        "p": "Кнопка вгорі списку сесій ховає його, а кнопка на вузькій смужці, що лишається, повертає. Щоб змінити ширину списку, перетягніть його правий край або наведіть на край фокус і скористайтеся стрілками. Список може займати до 15% ширини вікна, але вужчим за звичну ширину його ніщо не робить. Обидва параметри запам’ятовуються.",
+        "on": "linux"
       },
       {
         "p": "У Linux пункт «Локальна оболонка» в меню «Додати» відкриває термінал цього комп’ютера. Пункт «Імпортувати із sshdeck» копіює сесії термінального sshdeck. Меню й початковий екран пропонують його, лише доки ваш власний список ще порожній, а термінальний sshdeck на цьому комп’ютері має сесії.",
@@ -209,12 +256,48 @@
         "p": "Хрестик на вкладці закриває її. Якщо сесія ще підключена, застосунок спершу перепитає, бо закриття розриває з’єднання. Вкладку, яка чекає на вашу відповідь, позначено."
       },
       {
-        "p": "На комп’ютері вкладку закриває також клацання середньою кнопкою миші. У терміналі Ctrl+Shift+C копіює виділений текст, а Ctrl+Shift+V вставляє.",
+        "p": "На комп’ютері вкладку закриває також клацання середньою кнопкою миші. У терміналі Ctrl+Shift+C копіює виділений текст, Ctrl+Shift+V вставляє, а Ctrl+PgUp і Ctrl+PgDn збільшують і зменшують шрифт, як і Ctrl із колесом миші. У розділі «Гарячі клавіші» вікна «Налаштування» можна змінити ці клавіші, вимкнути колесо й повернути типові значення. Гаряча клавіша має містити Ctrl або Alt чи бути функціональною клавішею і діє, коли клавіатура в терміналі.",
         "on": "linux"
       },
       {
         "p": "На телефоні ці дії зібрано в меню «Інші дії», а кнопка «Показати сесії» відкриває список сесій.",
         "on": "android"
+      },
+      {
+        "p": "«Знайти файл» у меню «Інші дії» шукає на тій машині, де працює вкладка, за назвою файлу, за вмістом або за тим і тим. Пошук лише читає, показує щонайбільше 1000 результатів і зупиняється через 30 секунд. На машині потрібні sh, find і grep.",
+        "on": "android"
+      },
+      {
+        "h": "Меню термінала",
+        "on": "linux"
+      },
+      {
+        "p": "Клацання правою кнопкою в терміналі відкриває його меню. «Копіювати» і «Вставити» працюють із буфером обміну. «Вирізати» діє лише на те, що ви набрали: коли виділення закінчується на курсорі в командному рядку, воно копіюється і видаляється. Виведений програмою текст вирізати неможливо.",
+        "on": "linux"
+      },
+      {
+        "p": "«Знайти», «Пошук в історії термінала» (Ctrl+Shift+F) відкриває пошук у тексті, який зберігає термінал: Enter переходить до наступного збігу, Shift+Enter до попереднього, Esc закриває пошук.",
+        "on": "linux"
+      },
+      {
+        "p": "«Термінал», «Скинути» повертає термінал до ладу, якщо програма залишила його зіпсованим; «Скинути та очистити» ще й прибирає історію. Жоден пункт нічого не вводить в оболонку. Повноекранна програма не помічає скидання: більшість перемальовує екран після Ctrl+L, а в tmux від’єднайтеся від сеансу й приєднайтеся знову. «Зберегти сесію в лог» один раз записує текст, який зберігає термінал, у вибраний вами файл. У tmux береться також історія активної панелі: tmux зберігає 2000 рядків, якщо в його налаштуваннях не задано інший history-limit.",
+        "on": "linux"
+      },
+      {
+        "p": "Поки мишею користується програма на кшталт tmux чи vim, клацання правою кнопкою дістається їй. Щоб відкрити меню термінала, тримайте Shift.",
+        "on": "linux"
+      },
+      {
+        "p": "«Знайти», «Пошук у файловій системі» відкриває вікно «Знайти файл». Пошук іде на тій машині, де працює вкладка: на цьому комп’ютері для локальної оболонки, на сервері для SSH-сесії. Він лише читає, показує щонайбільше 1000 результатів і зупиняється через 30 секунд. Вкажіть теку, з якої почати, назву файлу, текст, який має бути у файлах, або і те, і те. Без прапорця «Шаблон оболонки (*, ?)» назва береться буквально; «Регулярний вираз» для вмісту є розширеним виразом POSIX. «Ігнорувати теки» приймає назви тек або повні шляхи, розділені двокрапкою. Пошук літер поза ASCII без «Враховувати регістр», цілими словами чи регулярним виразом потребує локалі UTF-8 на тій машині; якщо її немає, пошук про це скаже. На машині потрібні sh, find і grep. Кнопка з текою показує теки тієї машини, щоб вибрати одну з них. «Усі кодування» знаходить текст із літерами поза ASCII, записаний також в однобайтових кодуваннях на кшталт Windows-1251 чи KOI8-U; для цього потрібне «Враховувати регістр», а для вмісту ще й вимкнені «Цілі слова» та «Регулярний вираз». Файли UTF-16 не охоплено.",
+        "on": "linux"
+      },
+      {
+        "p": "Клацання на результаті або Enter на ньому відкриває файл у редакторі тієї машини, на потрібному рядку, якщо редактор це вміє: у редакторі з налаштувань sshdeck, інакше у VISUAL чи EDITOR тієї машини, інакше в nano або vi. Редактор працює у власній вкладці; коли ви вийдете з нього, список результатів повернеться. Сам пошук файлів ніколи не змінює.",
+        "on": "linux"
+      },
+      {
+        "p": "Програми, як-от tmux і vim, можуть самі класти текст у буфер обміну, якщо надсилають його терміналу (OSC 52), поки його вкладка відкрита, а вікно активне. Прочитати буфер вони не можуть ніколи. Вимкнути це можна в налаштуваннях.",
+        "on": "linux"
       },
       {
         "h": "Додаткові клавіші",
@@ -237,7 +320,7 @@
         "on": "linux"
       },
       {
-        "p": "Клацання правою кнопкою на значку відкриває меню: «Показати», «Приховати» і «Закрити». «Закрити» завершує застосунок і розриває всі сесії.",
+        "p": "Клацання правою кнопкою на значку відкриває меню: «Показати», «Приховати» і «Закрити». «Закрити» завершує застосунок і розриває всі сесії. Коли відома новіша версія, значок отримує позначку, а в меню з’являються її номер і пункт «Оновити…», який перед встановленням перепитує.",
         "on": "linux"
       },
       {
@@ -257,11 +340,14 @@
         "h": "Налаштування"
       },
       {
-        "p": "«Загальне»: мова, тема, шрифт термінала, його розмір і кількість рядків історії. «З’єднання»: час очікування з’єднання та інтервал keepalive. «Безпека»: запам’ятовані паролі й резервна копія. «Відомі хости»: сервери, яким ви довірили. Зміни набувають чинності після натискання «Зберегти»."
+        "p": "«Загальне»: мова, тема, шрифт термінала, його розмір і кількість рядків історії. «Гарячі клавіші»: клавіші термінала й колесо миші. «З’єднання»: час очікування з’єднання та інтервал keepalive. «Безпека»: запам’ятовані паролі й резервна копія. «Відомі хости»: сервери, яким ви довірили. Зміни набувають чинності після натискання «Зберегти»."
       },
       {
         "p": "У Linux розділ «З’єднання» має ще «Використовувати ssh-agent» і вибір оболонки для локальних вкладок.",
         "on": "linux"
+      },
+      {
+        "p": "Під час запуску sshdeck один раз перевіряє, чи є новіша версія; вимикач є в розділі «Загальне». «Про програму» перевіряє негайно: якщо ця копія може оновити себе сама, вона встановлює оновлення після підтвердження, інакше відкриває сторінку випуску."
       },
       {
         "h": "Робота у фоні",
