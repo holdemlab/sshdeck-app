@@ -6,6 +6,7 @@ import { html } from './html.js';
 import { Button } from './Modal.js';
 import { ConfirmDialog } from './ConfirmDialog.js';
 import { BackupDialog } from './BackupDialog.js';
+import { FindFilesDialog } from './FindFilesDialog.js';
 import { FolderForm } from './FolderForm.js';
 import { Help } from './Help.js';
 import { KeyBar } from './KeyBar.js';
@@ -20,7 +21,7 @@ import { TabBar } from './TabBar.js';
 import { Toasts } from './Toasts.js';
 import { Welcome } from './Welcome.js';
 
-const DIALOGS = { session: SessionForm, folder: FolderForm, keys: KeysDialog, settings: SettingsDialog, backup: BackupDialog };
+const DIALOGS = { session: SessionForm, folder: FolderForm, keys: KeysDialog, settings: SettingsDialog, backup: BackupDialog, findFiles: FindFilesDialog };
 
 // Android intercepts Back only while something is open, so it is told in
 // advance, once per change.

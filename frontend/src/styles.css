@@ -686,3 +686,6 @@ input[type=radio] { flex: none; width: 16px; height: 16px; margin: 0; accent-col
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+.ff-results { list-style: none; font: 12px var(--mono-font); -webkit-user-select: text; user-select: text; }
+.ff-results li { padding: 2px 0; white-space: pre-wrap; overflow-wrap: anywhere; }

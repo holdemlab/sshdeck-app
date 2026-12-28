@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"os/exec"
 	"path"
 	"strings"
@@ -42,9 +43,10 @@ type meta struct {
 	configID string
 	name     string
 	color    string
-	att      *attachment // nil while detached
-	connFrom uint64      // output offset at the last Reconnect
-	cleared  uint64      // output below this is not replayed
+	att      *attachment        // nil while detached
+	connFrom uint64             // output offset at the last Reconnect
+	cleared  uint64             // output below this is not replayed
+	find     context.CancelFunc // ends the running file search; nil without one
 }
 
 func (m *meta) retire() {
@@ -292,6 +294,7 @@ func (s *Service) ClearOutput(id, offset uint64) error {
 
 // Disconnect ends the connection; the session stays listed and attached.
 func (s *Service) Disconnect(id uint64) (SessionInfo, error) {
+	_ = s.CancelFindFiles(id) // ended by the user, not lost
 	if err := s.mgr.Close(session.ID(id)); err != nil {
 		return SessionInfo{}, coreError(err, CodeInternal)
 	}
@@ -303,6 +306,7 @@ func (s *Service) CloseSession(id uint64) error {
 	s.sessMu.Lock()
 	m := s.meta[session.ID(id)]
 	if m != nil {
+		m.stopFind()
 		m.retire()
 		delete(s.meta, session.ID(id))
 	}

@@ -430,7 +430,11 @@ export function createController(api, { win = window, doc = document } = {}) {
       item('ctx-cut', 'ctx.cut', 'cut',
         { disabled: !connected || !cutLength(term), onSelect: () => cut(entry).catch(fail) }),
       item('ctx-find', 'ctx.find', 'search', {
-        items: [item('ctx-find-history', 'ctx.findHistory', 'search', { onSelect: () => openFind(id) })],
+        items: [
+          item('ctx-find-history', 'ctx.findHistory', 'search', { onSelect: () => openFind(id) }),
+          item('ctx-find-files', 'ctx.findFiles', 'search',
+            { disabled: !connected, onSelect: () => openDialog({ type: 'findFiles', tabId: id }) }),
+        ],
       }),
       item('ctx-terminal', 'ctx.terminal', 'terminal', {
         items: [

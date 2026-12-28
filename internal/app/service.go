@@ -87,6 +87,8 @@ type Service struct {
 	sessMu  sync.Mutex // meta and attachments
 	meta    map[session.ID]*meta
 	lastAtt uint64
+
+	findTimeout time.Duration // of a file search; zero: FindTimeout
 }
 
 // New creates the data directory and a Service over it.
@@ -207,6 +209,7 @@ func (s *Service) tellLanguage(lang string) {
 func (s *Service) ServiceShutdown() error {
 	s.sessMu.Lock()
 	for _, m := range s.meta {
+		m.stopFind()
 		m.retire() // releases an observer that waits for the page
 	}
 	clear(s.meta)

@@ -101,7 +101,10 @@ test.describe('on a desktop', () => {
     await expect(id(page, 'ctx-find')).toHaveAttribute('aria-expanded', 'false');
     await press('ArrowRight', 'ctx-find-history');
     await expect(id(page, 'ctx-find')).toHaveAttribute('aria-expanded', 'true');
-    await expect(submenu(page).locator('[role="menuitem"]')).toHaveText(['Search in the terminal history']);
+    await expect(submenu(page).locator('[role="menuitem"]'))
+      .toHaveText(['Search in the terminal history', 'Search in the file system']);
+    await press('ArrowDown', 'ctx-find-files');
+    await press('ArrowUp', 'ctx-find-history');
     await press('ArrowLeft', 'ctx-find');
     await expect(submenu(page)).toHaveCount(0);
     await press('ArrowDown', 'ctx-terminal');

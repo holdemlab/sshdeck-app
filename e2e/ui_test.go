@@ -5,6 +5,7 @@ package e2e_test
 import (
 	"context"
 	"encoding/hex"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -21,13 +22,44 @@ import (
 
 const uiPassword = "ui-Pa55word-never-on-disk"
 
-// echoShell is sshtest's echo shell plus an answer to the key install command.
+// findAnswer plays the server of a file search: the folder and the pattern come
+// on standard input, and the name picks what the server says.
+func findAnswer(ch ssh.Channel) uint32 {
+	in, _ := io.ReadAll(ch)
+	dir, pattern, _ := strings.Cut(strings.TrimSuffix(string(in), "\n"), "\n")
+	switch pattern {
+	case "*many*":
+		for i := range 1001 {
+			fmt.Fprintf(ch, "/srv/many/%d\n", i)
+		}
+	case "*locked*":
+		io.WriteString(ch, "/srv/open/locked\n")
+		io.WriteString(ch.Stderr(), "find: '/srv/closed': Permission denied\n")
+		return 1
+	case "*nothing*":
+	case "*denied*":
+		io.WriteString(ch, "\n") // the script says that it runs
+		io.WriteString(ch.Stderr(), "find: '/srv/closed': Permission denied\n")
+		return 1
+	case "*posix*":
+		return 127
+	default:
+		fmt.Fprintf(ch, "%s/%s\n", dir, strings.Trim(pattern, "*"))
+	}
+	return 0
+}
+
+// echoShell is sshtest's echo shell plus an answer to the key install command
+// and to a file search.
 func echoShell() sshtest.ShellFunc {
 	var mu sync.Mutex
 	have := map[string]bool{}
 	return func(ch ssh.Channel, pty sshtest.Pty, command string, resize <-chan sshtest.Pty) uint32 {
 		if !strings.HasPrefix(command, "sh -c '") {
 			return sshtest.EchoShell(ch, pty, command, resize)
+		}
+		if strings.Contains(command, `-name "$n" -print`) {
+			return findAnswer(ch)
 		}
 		line, _ := io.ReadAll(ch)
 		mu.Lock()

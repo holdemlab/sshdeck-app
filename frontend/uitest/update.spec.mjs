@@ -26,9 +26,9 @@ const UK = {
     + 'адміністратора. Після цього всі сесії й тунелі буде закрито, а sshdeck перезапуститься.',
 };
 const NOTICE = {
-  en: { badge: 'An update is available', tray: 'Version v0.2.0 is available. Open Settings, About to install it.',
+  en: { badge: 'An update is available', tray: 'Version v0.2.0 is available. See Settings, About.',
     setting: 'Check for updates when sshdeck starts' },
-  uk: { badge: 'Доступне оновлення', tray: 'Доступна версія v0.2.0. Щоб встановити її, відкрийте «Налаштування», «Про програму».',
+  uk: { badge: 'Доступне оновлення', tray: 'Доступна версія v0.2.0. Дивіться «Налаштування», «Про програму».',
     setting: 'Перевіряти оновлення під час запуску sshdeck' },
 };
 const IDS = ['about-update-check', 'about-update-status', 'about-update-install', 'about-update-open'];

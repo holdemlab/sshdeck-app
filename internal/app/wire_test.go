@@ -57,6 +57,8 @@ func TestJSONFieldNames(t *testing.T) {
 		"BackupPreview": {app.BackupPreview{}, "created platform app folders sessions knownHosts keys missingKeys externalKeys"},
 		"UpdateInfo":    {app.UpdateInfo{}, "available version inPlace package"},
 		"ImportResult":  {app.ImportResult{}, "sessions renamed knownHosts hostConflicts keys missingKeys jumpFromDevice"},
+
+		"FileSearchResult": {app.FileSearchResult{}, "paths truncated timedOut partial"},
 	} {
 		raw, err := json.Marshal(c.v)
 		check(t, err)
@@ -84,6 +86,7 @@ func TestExportedMethodSet(t *testing.T) {
 		Forwards AddForward ToggleForward RemoveForward
 		Keys GenerateKey ImportKey ImportKeyFile DeleteKey SetKeyDefault InstallKey UseKey KnownHosts ForgetHost SetStatusBar SetSidebar SetFontSize
 		ExportBackup OpenBackup UnlockBackup ImportBackup CloseBackup Fonts ClearOutput SaveLog
+		FindFiles CancelFindFiles
 		OpenProject CheckUpdate AutoCheckUpdate InstallUpdate OpenRelease
 		ServiceShutdown`)
 	typ := reflect.TypeOf(&app.Service{})

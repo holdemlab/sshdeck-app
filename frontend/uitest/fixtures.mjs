@@ -85,7 +85,7 @@ async function startApp(home, extra) {
 // One sshdeck process in its own temporary directory. pickDir is what the
 // file picker reads (the first file by name), saveDir is where a save dialog
 // writes; with save 'offer' there is no dialog, as on Android.
-async function makeApp(seed, save, testInfo, fonts = '', update = '', settings = '') {
+async function makeApp(seed, save, testInfo, fonts = '', update = '', settings = '', find = '') {
   const tmp = await mkdtemp(path.join(os.tmpdir(), 'sshdeck-ui-'));
   const home = path.join(tmp, 'home');
   const data = path.join(home, '.config', 'sshdeck-app');
@@ -112,10 +112,17 @@ async function makeApp(seed, save, testInfo, fonts = '', update = '', settings =
     await writeFile(source, sourceText);
   }
   if (settings) await writeFile(path.join(data, 'settings.yaml'), settings, { mode: 0o600 });
+  // a find of the test's own, ahead of the system's
+  const bin = path.join(tmp, 'bin');
+  if (find) {
+    await mkdir(bin);
+    await writeFile(path.join(bin, 'find'), `#!/bin/sh\n${find}\n`, { mode: 0o700 });
+  }
   const env = {
     SSHDECK_APP_PICK_DIR: pickDir, SSHDECK_APP_SAVE_DIR: saveDir, SSHDECK_APP_OPEN_LOG: opened, ...(save === 'offer' ? { SSHDECK_APP_SAVE: 'offer' } : {}),
     ...(fonts ? { SSHDECK_APP_FONTS: fonts } : {}),
     ...(update ? { SSHDECK_APP_UPDATE: update } : {}),
+    ...(find ? { PATH: `${bin}:${process.env.PATH}` } : {}),
   };
   let app = await startApp(home, env);
   const quit = async () => {
@@ -141,7 +148,7 @@ async function makeApp(seed, save, testInfo, fonts = '', update = '', settings =
     }
     await rm(tmp, { recursive: true, force: true });
   };
-  return { url: app.url, home, data, pickDir, saveDir, opened, restart, stop };
+  return { url: app.url, home, data, bin, pickDir, saveDir, opened, restart, stop };
 }
 
 export const test = base.extend({
@@ -161,8 +168,10 @@ export const test = base.extend({
   update: ['', { option: true }],
   // settings: the text of a settings.yaml that is there before the app starts
   settings: ['', { option: true }],
-  app: async ({ seed, save, fonts, update, settings }, use, testInfo) => {
-    const app = await makeApp(seed, save, testInfo, fonts, update, settings);
+  // find: the body of an sh script that stands in for find; '' is the system's
+  find: ['', { option: true }],
+  app: async ({ seed, save, fonts, update, settings, find }, use, testInfo) => {
+    const app = await makeApp(seed, save, testInfo, fonts, update, settings, find);
     await use(app);
     await app.stop();
   },

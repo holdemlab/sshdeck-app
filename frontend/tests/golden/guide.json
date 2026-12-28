@@ -102,6 +102,10 @@
         "on": "linux"
       },
       {
+        "p": "\"Find\", \"Search in the file system\" looks for files by name on the machine the tab is on: this computer for a local shell, the server for an SSH session. It only reads, shows at most 1000 results and stops after 30 seconds. The server needs sh and find.",
+        "on": "linux"
+      },
+      {
         "h": "Extra keys",
         "on": "android"
       },
@@ -265,6 +269,10 @@
       },
       {
         "p": "Поки мишею користується програма на кшталт tmux чи vim, клацання правою кнопкою дістається їй. Щоб відкрити меню термінала, тримайте Shift.",
+        "on": "linux"
+      },
+      {
+        "p": "«Знайти», «Пошук у файловій системі» шукає файли за назвою на тій машині, де працює вкладка: на цьому комп’ютері для локальної оболонки, на сервері для SSH-сесії. Пошук лише читає, показує щонайбільше 1000 результатів і зупиняється через 30 секунд. На сервері потрібні sh і find.",
         "on": "linux"
       },
       {
