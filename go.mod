@@ -4,7 +4,7 @@ go 1.26.0
 
 require (
 	github.com/godbus/dbus/v5 v5.2.4
-	github.com/holdemlab/sshdeck-core v0.1.1
+	github.com/holdemlab/sshdeck-core v0.2.0
 	github.com/wailsapp/wails/v3 v3.2.0
 	golang.org/x/crypto v0.62.0
 	golang.org/x/text v0.45.0
