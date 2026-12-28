@@ -60,6 +60,7 @@ func TestJSONFieldNames(t *testing.T) {
 
 		"FileSearchResult": {app.FileSearchResult{}, "hits truncated timedOut partial"},
 		"FileHit":          {app.FileHit{}, "path line text"},
+		"FolderList":       {app.FolderList{}, "dir parent folders truncated"},
 		"FileQuery": {app.FileQuery{}, "dir ignore name recursive followLinks pattern nameCase skipHidden " +
 			"content words regex contentCase firstHit"},
 	} {
@@ -89,7 +90,7 @@ func TestExportedMethodSet(t *testing.T) {
 		Forwards AddForward ToggleForward RemoveForward
 		Keys GenerateKey ImportKey ImportKeyFile DeleteKey SetKeyDefault InstallKey UseKey KnownHosts ForgetHost SetStatusBar SetSidebar SetFontSize
 		ExportBackup OpenBackup UnlockBackup ImportBackup CloseBackup Fonts ClearOutput SaveLog
-		FindFiles CancelFindFiles
+		FindFiles CancelFindFiles ListFolders
 		OpenProject CheckUpdate AutoCheckUpdate InstallUpdate OpenRelease
 		ServiceShutdown`)
 	typ := reflect.TypeOf(&app.Service{})

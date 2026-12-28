@@ -90,6 +90,11 @@ test('fixed strings', () => {
     'files.truncated': ['Showing the first {0}. Narrow the search to see the rest.', 'Показано перші {0}. Уточніть пошук, щоб побачити решту.'],
     'files.timedOut': ['Stopped after {0} seconds; the list may be incomplete.', 'Зупинено через {0} с; список може бути неповним.'],
     'files.partial': ['Some folders or files could not be read.', 'Деякі теки або файли прочитати не вдалося.'],
+    'files.pick': ['Choose a folder', 'Вибрати теку'],
+    'files.up': ['Up one level', 'На рівень вище'],
+    'files.choose': ['Choose this folder', 'Вибрати цю теку'],
+    'files.noFolders': ['No folders here', 'Тут немає тек'],
+    'files.foldersTruncated': ['Showing the first {0} folders.', 'Показано перші {0} тек.'],
   };
   for (const [key, [en, uk]] of Object.entries(table)) {
     assert.equal(messages.en[key], en);

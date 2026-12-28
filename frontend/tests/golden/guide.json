@@ -82,6 +82,10 @@
         "on": "android"
       },
       {
+        "p": "\"Find file\" in the \"More actions\" menu searches the machine the tab is on by file name, by content, or both. It only reads, shows at most 1000 results and stops after 30 seconds. The machine needs sh, find and grep.",
+        "on": "android"
+      },
+      {
         "h": "Terminal menu",
         "on": "linux"
       },
@@ -102,7 +106,7 @@
         "on": "linux"
       },
       {
-        "p": "\"Find\", \"Search in the file system\" opens \"Find file\". It searches the machine the tab is on: this computer for a local shell, the server for an SSH session. It only reads, shows at most 1000 results and stops after 30 seconds. Give a folder to start at, a file name, a text the files must contain, or both. Without \"Shell pattern (*, ?)\" the name is taken literally; a content \"Regular expression\" is a POSIX extended one. \"Ignore folders\" takes folder names or full paths, separated by a colon. Searching letters outside ASCII without \"Match case\", as whole words or as a regular expression needs a UTF-8 locale on that machine; where there is none, the search says so. The machine needs sh, find and grep. On a phone it is \"Find file\" in the menu of the tab bar.",
+        "p": "\"Find\", \"Search in the file system\" opens \"Find file\". It searches the machine the tab is on: this computer for a local shell, the server for an SSH session. It only reads, shows at most 1000 results and stops after 30 seconds. Give a folder to start at, a file name, a text the files must contain, or both. Without \"Shell pattern (*, ?)\" the name is taken literally; a content \"Regular expression\" is a POSIX extended one. \"Ignore folders\" takes folder names or full paths, separated by a colon. Searching letters outside ASCII without \"Match case\", as whole words or as a regular expression needs a UTF-8 locale on that machine; where there is none, the search says so. The machine needs sh, find and grep. The folder button lists the folders of that machine to choose from.",
         "on": "linux"
       },
       {
@@ -256,6 +260,10 @@
         "on": "android"
       },
       {
+        "p": "«Знайти файл» у меню «Інші дії» шукає на тій машині, де працює вкладка, за назвою файлу, за вмістом або за тим і тим. Пошук лише читає, показує щонайбільше 1000 результатів і зупиняється через 30 секунд. На машині потрібні sh, find і grep.",
+        "on": "android"
+      },
+      {
         "h": "Меню термінала",
         "on": "linux"
       },
@@ -276,7 +284,7 @@
         "on": "linux"
       },
       {
-        "p": "«Знайти», «Пошук у файловій системі» відкриває вікно «Знайти файл». Пошук іде на тій машині, де працює вкладка: на цьому комп’ютері для локальної оболонки, на сервері для SSH-сесії. Він лише читає, показує щонайбільше 1000 результатів і зупиняється через 30 секунд. Вкажіть теку, з якої почати, назву файлу, текст, який має бути у файлах, або і те, і те. Без прапорця «Шаблон оболонки (*, ?)» назва береться буквально; «Регулярний вираз» для вмісту є розширеним виразом POSIX. «Ігнорувати теки» приймає назви тек або повні шляхи, розділені двокрапкою. Пошук літер поза ASCII без «Враховувати регістр», цілими словами чи регулярним виразом потребує локалі UTF-8 на тій машині; якщо її немає, пошук про це скаже. На машині потрібні sh, find і grep. На телефоні це «Знайти файл» у меню панелі вкладок.",
+        "p": "«Знайти», «Пошук у файловій системі» відкриває вікно «Знайти файл». Пошук іде на тій машині, де працює вкладка: на цьому комп’ютері для локальної оболонки, на сервері для SSH-сесії. Він лише читає, показує щонайбільше 1000 результатів і зупиняється через 30 секунд. Вкажіть теку, з якої почати, назву файлу, текст, який має бути у файлах, або і те, і те. Без прапорця «Шаблон оболонки (*, ?)» назва береться буквально; «Регулярний вираз» для вмісту є розширеним виразом POSIX. «Ігнорувати теки» приймає назви тек або повні шляхи, розділені двокрапкою. Пошук літер поза ASCII без «Враховувати регістр», цілими словами чи регулярним виразом потребує локалі UTF-8 на тій машині; якщо її немає, пошук про це скаже. На машині потрібні sh, find і grep. Кнопка з текою показує теки тієї машини, щоб вибрати одну з них.",
         "on": "linux"
       },
       {

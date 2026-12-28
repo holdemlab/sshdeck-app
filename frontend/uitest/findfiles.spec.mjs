@@ -13,7 +13,7 @@ const body = (page) => dialog(page).locator('.modal-body');
 const desktop = () => test.skip(isPhone(test.info()), 'the same on both');
 
 // Every element of the window with a test id, in the order of the page.
-const WHERE = ['ff-where', 'ff-dir', 'ff-ignore-on', 'ff-ignore'];
+const WHERE = ['ff-where', 'ff-dir', 'ff-pick', 'ff-ignore-on', 'ff-ignore'];
 const NAME = ['ff-name-group', 'ff-name', 'ff-recursive', 'ff-follow', 'ff-pattern', 'ff-name-case', 'ff-hidden'];
 const CONTENT = ['ff-content-group', 'ff-content', 'ff-words', 'ff-regex', 'ff-content-case', 'ff-first'];
 const WHAT = ['ff-what', ...NAME, ...CONTENT];
@@ -54,7 +54,7 @@ async function search(page, name, dir) {
 const TEXTS = {
   en: {
     title: 'Find file',
-    labels: { 'ff-dir': 'Start at', 'ff-ignore-on': 'Ignore folders', 'ff-ignore': 'Folders to ignore',
+    labels: { 'ff-dir': 'Start at', 'ff-pick': 'Choose a folder', 'ff-ignore-on': 'Ignore folders', 'ff-ignore': 'Folders to ignore',
       'ff-name-group': 'Name', 'ff-name': 'File name', 'ff-recursive': 'Search in subfolders',
       'ff-follow': 'Follow symbolic links', 'ff-pattern': 'Shell pattern (*, ?)', 'ff-name-case': 'Match case',
       'ff-hidden': 'Skip hidden', 'ff-content-group': 'Content', 'ff-content': 'File content', 'ff-words': 'Whole words',
@@ -65,7 +65,7 @@ const TEXTS = {
   },
   uk: {
     title: 'Знайти файл',
-    labels: { 'ff-dir': 'Почати з', 'ff-ignore-on': 'Ігнорувати теки', 'ff-ignore': 'Теки, які ігнорувати',
+    labels: { 'ff-dir': 'Почати з', 'ff-pick': 'Вибрати теку', 'ff-ignore-on': 'Ігнорувати теки', 'ff-ignore': 'Теки, які ігнорувати',
       'ff-name-group': 'Назва', 'ff-name': 'Назва файлу', 'ff-recursive': 'Шукати в підтеках',
       'ff-follow': 'Переходити за символічними посиланнями', 'ff-pattern': 'Шаблон оболонки (*, ?)',
       'ff-name-case': 'Враховувати регістр', 'ff-hidden': 'Пропускати приховані', 'ff-content-group': 'Вміст',

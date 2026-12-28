@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { t } from '../i18n.js';
 import { Text, useForm } from './fields.js';
 import { html } from './html.js';
+import { Icon } from './Icon.js';
 import { Button, Field, Modal, plain } from './Modal.js';
 
 const TIMEOUT_SECONDS = 30; // FindTimeout of the service
@@ -18,10 +19,12 @@ export function FindFilesDialog({ c, dialog }) {
   const [found, setFound] = useState(saved?.tabId === id ? saved.found : null);
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [picking, setPicking] = useState(false);
   const running = useRef(false);
   const ended = useRef(false);
+  const fromButton = useRef(false);
   const where = useRef(null);
-  const status = useRef(null);
+  const results = useRef(null);
   const latest = useRef(null);
   latest.current = { form, found };
   const stop = () => c.api.cancelFindFiles(id).catch(c.fail);
@@ -35,16 +38,26 @@ export function FindFilesDialog({ c, dialog }) {
       c.ui.dispatch({ fileSearch: { tabId: id, ...latest.current, scroll: body.scrollTop } });
     };
   }, []);
-  // on a small screen the answer is below the form
-  useEffect(() => {
+  // While a search runs, Find is disabled and Stop has its focus; afterwards a
+  // field keeps the focus and the results are at the top of the window.
+  useLayoutEffect(() => {
+    const box = where.current.closest('.modal');
+    const focus = (testid) => box.querySelector(`[data-testid=${testid}]`).focus();
+    if (busy) {
+      if (fromButton.current) focus('ff-stop');
+      return;
+    }
     if (!ended.current) return;
     ended.current = false;
-    status.current?.scrollIntoView({ block: 'nearest' });
+    if (!document.activeElement.matches('input')) focus('ff-search');
+    const body = box.querySelector('.modal-body');
+    if (results.current) body.scrollTop += results.current.getBoundingClientRect().top - body.getBoundingClientRect().top;
   }, [busy]);
 
   const search = async () => {
     if (running.current) return;
     running.current = true;
+    fromButton.current = document.activeElement?.dataset.testid === 'ff-search';
     setBusy(true);
     setFound(null);
     setError(null);
@@ -77,6 +90,11 @@ export function FindFilesDialog({ c, dialog }) {
     found.partial && t('files.partial'),
   ].filter(Boolean) : [];
 
+  const pick = (e) => {
+    e.currentTarget.focus(); // the chooser gives it back
+    setPicking(true);
+  };
+
   return html`
     <${Modal} testid="dlg-find" className="find" title=${t('files.title')} form
       onClose=${c.closeDialog} onSubmit=${search} footer=${html`
@@ -88,6 +106,8 @@ export function FindFilesDialog({ c, dialog }) {
         <${Field} id="f-ff-dir" label=${t('files.dir')} hint=${t('files.dirHint')}>
           <div class="input-row">
             <input id="f-ff-dir" data-testid="ff-dir" ...${plain} ...${bind('dir')} ...${refused('dir')} />
+            <button type="button" class="btn pick-btn" data-testid="ff-pick" aria-label=${t('files.pick')}
+              title=${t('files.pick')} disabled=${busy} onClick=${pick}><${Icon} name="folder" /></button>
           </div>
         <//>
         ${check('ff-ignore-on', 'ignoreOn', 'files.ignore')}
@@ -118,11 +138,86 @@ export function FindFilesDialog({ c, dialog }) {
           </div>
         </div>
       </section>
-      ${(busy || found) && html`<section data-testid="ff-found">
-        <div role="status" data-testid="ff-status" ref=${status}>${lines.map((line) => html`<p key=${line}>${line}</p>`)}</div>
+      ${(busy || found) && html`<section data-testid="ff-found" ref=${results}>
+        <div role="status" data-testid="ff-status">${lines.map((line) => html`<p key=${line}>${line}</p>`)}</div>
         <ul class="ff-results" data-testid="ff-results">
           ${found?.hits.map((hit, i) => html`<li key=${i} data-testid="ff-row">${hit.line ? `${hit.path}:${hit.line}: ${hit.text}` : hit.path}</li>`)}
         </ul>
       </section>`}
+    <//>
+    ${picking && html`<${FolderPicker} c=${c} id=${id} start=${form.dir} onClose=${() => setPicking(false)}
+      onChoose=${(dir) => { set('dir', dir); setPicking(false); }} />`}`;
+}
+
+// FolderPicker walks the folders of the machine to choose one.
+function FolderPicker({ c, id, start, onClose, onChoose }) {
+  const [list, setList] = useState(null);
+  const [error, setError] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const reading = useRef(false);
+  const open = useRef(true);
+  const rows = useRef(null);
+
+  // load reads a folder; the last good list stays when it cannot. It tells
+  // whether to try another one.
+  const load = async (dir) => {
+    reading.current = true;
+    setLoading(true);
+    try {
+      setList(await c.api.listFolders(id, dir));
+    } catch (err) {
+      if (open.current) setError(err);
+      return open.current;
+    } finally {
+      reading.current = false;
+      setLoading(false);
+    }
+    return false;
+  };
+  const enter = (dir) => {
+    if (reading.current) return;
+    setError(null);
+    load(dir);
+  };
+  useEffect(() => {
+    load(start).then((failed) => failed && load('~'));
+    return () => {
+      open.current = false;
+      if (reading.current) c.api.cancelFindFiles(id).catch(c.fail);
+    };
+  }, []);
+  useLayoutEffect(() => {
+    if (!list) return;
+    const box = rows.current.closest('.modal');
+    (box.querySelector('[data-testid=fp-row]') ?? box.querySelector('[data-testid=fp-choose]')).focus();
+  }, [list]);
+
+  const arrows = (e) => {
+    const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+    if (!step) return;
+    e.preventDefault();
+    const all = [...rows.current.querySelectorAll('button')];
+    all[all.indexOf(document.activeElement) + step]?.focus();
+  };
+
+  return html`
+    <${Modal} testid="dlg-folder" title=${t('files.pick')} form onClose=${onClose} footer=${html`
+      <${Button} data-testid="fp-cancel" data-autofocus onClick=${onClose}>${t('common.cancel')}<//>
+      <${Button} kind="primary" data-testid="fp-choose" disabled=${!list}
+        onClick=${() => onChoose(list.dir)}>${t('files.choose')}<//>`}>
+      <p class="folder-path" data-testid="fp-path">${list?.dir}</p>
+      ${error && html`<p class="form-error" role="alert" data-testid="form-error">${c.describe(error)}</p>`}
+      ${(loading || (list && (!list.folders.length || list.truncated))) && html`<p role="status" data-testid="fp-status">
+        ${loading ? t('common.loading') : list.truncated ? t('files.foldersTruncated', list.folders.length) : t('files.noFolders')}
+      </p>`}
+      <ul class="list folder-list" data-testid="fp-list" ref=${rows} onKeyDown=${arrows}>
+        ${list?.parent && html`<li key="..">
+          <button type="button" class="btn" data-testid="fp-up" aria-label=${t('files.up')} onClick=${() => enter(list.parent)}>..</button>
+        </li>`}
+        ${list?.folders.map((name) => html`<li key=${`${list.dir}/${name}`}>
+          <button type="button" class="btn" data-testid="fp-row"
+            onClick=${() => enter(`${list.dir === '/' ? '' : list.dir}/${name}`)}>${name}</button>
+        </li>`)}
+      </ul>
     <//>`;
 }

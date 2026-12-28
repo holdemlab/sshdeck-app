@@ -113,13 +113,38 @@ type FileSearchResult struct {
 	Partial   bool      `json:"partial"`   // there were errors, usually files that may not be read
 }
 
-// findOutput reads what the script prints, line by line, and calls stop when
-// there is one row too many.
+// lineWriter hands read one line at a time, until read wants no more. A line
+// longer than a path is left out.
+type lineWriter struct {
+	read       func(line string) bool
+	line       []byte
+	long, done bool
+}
+
+func (w *lineWriter) Write(p []byte) (int, error) {
+	n := len(p)
+	for !w.done && len(p) > 0 {
+		part, rest, eol := bytes.Cut(p, []byte("\n"))
+		p = rest
+		if w.long = w.long || len(w.line)+len(part) > MaxFindPath; !w.long {
+			w.line = append(w.line, part...)
+		}
+		if !eol {
+			break
+		}
+		if !w.long {
+			w.done = !w.read(string(w.line))
+		}
+		w.line, w.long = w.line[:0], false
+	}
+	return n, nil
+}
+
+// findOutput reads what findScript prints and calls stop when there is one row
+// too many.
 type findOutput struct {
 	content   bool // a file is followed by its matching lines and "="
 	hits      []FileHit
-	line      []byte
-	long      bool   // the current line is too long to be a path
 	ran       bool   // findSign came: the search runs
 	file      string // the file whose lines follow; "" between files
 	found     bool   // one of its lines is a row
@@ -129,26 +154,7 @@ type findOutput struct {
 	stop      context.CancelFunc
 }
 
-func (o *findOutput) Write(p []byte) (int, error) {
-	n := len(p)
-	for !o.truncated && len(p) > 0 {
-		part, rest, eol := bytes.Cut(p, []byte("\n"))
-		p = rest
-		if o.long = o.long || len(o.line)+len(part) > MaxFindPath; !o.long {
-			o.line = append(o.line, part...)
-		}
-		if !eol {
-			break
-		}
-		if !o.long {
-			o.read(string(o.line))
-		}
-		o.line, o.long = o.line[:0], false
-	}
-	return n, nil
-}
-
-func (o *findOutput) read(line string) {
+func (o *findOutput) read(line string) bool {
 	switch {
 	case !o.ran: // the start files of a login shell
 		o.ran = line == findSign
@@ -182,6 +188,7 @@ func (o *findOutput) read(line string) {
 	case line != "":
 		o.failed = true
 	}
+	return !o.truncated
 }
 
 func (o *findOutput) add(hit FileHit) {
@@ -360,25 +367,17 @@ func (s *Service) FindFiles(id uint64, q FileQuery) (FileSearchResult, error) {
 	if err != nil {
 		return none, err
 	}
-	info, err := s.info(session.ID(id))
+	user, local, release, err := s.claimFind(id)
 	if err != nil {
 		return none, err
 	}
-	if info.State != session.StateConnected.String() {
-		return none, coreError(session.ErrNotConnected, CodeNotConnected)
-	}
-	user, cancel := context.WithCancel(context.Background()) // ends when the user ends it
-	defer cancel()
-	if err := s.addFind(session.ID(id), cancel); err != nil {
-		return none, err
-	}
-	defer s.removeFind(session.ID(id))
+	defer release()
 	ctx, stop := context.WithTimeout(user, cmp.Or(s.findTimeout, FindTimeout))
 	defer stop()
 
 	out := &findOutput{content: q.Content != "", hits: []FileHit{}, end: -1, stop: stop}
 	var errOut tail
-	status, err := s.runScript(ctx, session.ID(id), info.Kind == "local", findScript, input, out, &errOut)
+	status, err := s.runScript(ctx, session.ID(id), local, findScript, input, &lineWriter{read: out.read}, &errOut)
 
 	res := FileSearchResult{Hits: out.hits, Truncated: out.truncated}
 	switch {
@@ -395,6 +394,27 @@ func (s *Service) FindFiles(id uint64, q FileQuery) (FileSearchResult, error) {
 		return none, q.failure(status, errOut.lastLine())
 	}
 	return res, nil
+}
+
+// claimFind takes the one place of a session for a search or a listing. user
+// ends when the user ends it; release gives the place back.
+func (s *Service) claimFind(id uint64) (user context.Context, local bool, release func(), err error) {
+	info, err := s.info(session.ID(id))
+	if err != nil {
+		return nil, false, nil, err
+	}
+	if info.State != session.StateConnected.String() {
+		return nil, false, nil, coreError(session.ErrNotConnected, CodeNotConnected)
+	}
+	user, cancel := context.WithCancel(context.Background())
+	if err := s.addFind(session.ID(id), cancel); err != nil {
+		cancel()
+		return nil, false, nil, err
+	}
+	return user, info.Kind == "local", func() {
+		s.removeFind(session.ID(id))
+		cancel()
+	}, nil
 }
 
 // addFind records the running search of a session, so that it can be canceled.

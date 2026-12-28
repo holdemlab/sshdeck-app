@@ -450,6 +450,9 @@ input[type=radio] { flex: none; width: 16px; height: 16px; margin: 0; accent-col
 .find-group { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .check.off { color: var(--subtext0); cursor: default; }
 .find input:disabled { color: var(--subtext0); }
+.modal.find .form-error { max-height: 6em; overflow-y: auto; }
+.folder-path { font-family: var(--mono-font); font-size: 12px; overflow-wrap: anywhere; }
+.folder-list .btn { width: 100%; justify-content: flex-start; white-space: pre-wrap; overflow-wrap: anywhere; text-align: left; }
 .settings .modal-body { flex: 1; padding: 0; overflow: hidden; }
 .settings .modal-body > .settings-layout { flex: 1; min-height: 0; }
 .settings-layout { display: grid; grid-template-columns: 184px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }

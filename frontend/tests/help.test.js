@@ -60,8 +60,8 @@ test('only the guide has blocks for one platform, and both languages mark the sa
 test('helpBlocks leaves out what belongs to another platform', () => {
   for (const lang of ['en', 'uk']) {
     const all = help[lang].guide.blocks;
-    assert.equal(all.length, 49, lang);
-    for (const [platform, count] of [['linux', 42], ['android', 34], [undefined, 27], ['plan9', 27]]) {
+    assert.equal(all.length, 50, lang);
+    for (const [platform, count] of [['linux', 42], ['android', 35], [undefined, 27], ['plan9', 27]]) {
       const got = texts.helpBlocks(lang, 'guide', platform);
       const want = all.filter((b) => !b.on || b.on === platform);
       assert.equal(got.length, count, `${lang} ${platform}`);
