@@ -1,9 +1,8 @@
 // OSC 52, with which a program puts text into the clipboard.
 import { decodeBase64 } from './b64.js';
 
-// Far below 256 KiB: on X11 GTK hands over a larger text in pieces, and can
-// stop the whole app when another program asks for it.
-const MAX_BYTES = 128 << 10;
+// Never too long for GTK, see tooLongForGTK.
+const MAX_BYTES = 120 << 10;
 
 // osc52Text is the text of "<targets>;<base64 of UTF-8>", or null when there is
 // nothing to copy. A question for the clipboard ("?") is nothing too: it is

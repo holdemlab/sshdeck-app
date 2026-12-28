@@ -5,7 +5,7 @@ import { osc52Text } from '../src/osc52.js';
 import { messages } from '../src/i18n.js';
 
 const b64 = (data) => Buffer.from(data).toString('base64');
-const LIMIT = 128 << 10;
+const LIMIT = 120 << 10;
 
 test('every target means the clipboard, and the text is unchanged', () => {
   for (const target of ['', 'c', 'p', 'q', 's', '0', '7', 'cp', 'pc0', 'cpqs01234567']) {
@@ -29,7 +29,7 @@ test('everything else is ignored', () => {
   }
 });
 
-test('at most 128 KiB of text, counted in bytes', () => {
+test('at most 120 KiB of text, counted in bytes', () => {
   assert.equal(osc52Text(`c;${b64('a'.repeat(LIMIT))}`).length, LIMIT);
   assert.equal(osc52Text(`c;${b64('a'.repeat(LIMIT + 1))}`), null);
   assert.equal(osc52Text(`c;${b64('ї'.repeat(LIMIT / 2))}`).length, LIMIT / 2);

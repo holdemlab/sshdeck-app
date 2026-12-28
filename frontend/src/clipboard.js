@@ -19,6 +19,15 @@ export async function readClipboard() {
   }
 }
 
+// On X11 GTK hands over 256 KiB and more in pieces, and can stop the whole app
+// when another program asks for the text. It also offers older forms of the
+// text, in which every byte beyond ASCII takes two.
+export function tooLongForGTK(text) {
+  let size = 0;
+  for (const byte of new TextEncoder().encode(text)) size += byte < 0x80 ? 1 : 2;
+  return size > 240 << 10;
+}
+
 export async function writeClipboard(text) {
   try {
     await navigator.clipboard.writeText(text);

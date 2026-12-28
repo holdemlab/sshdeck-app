@@ -10,7 +10,7 @@ import { actionOf } from './hotkeys.js';
 import { openMenuAt } from './components/Menu.js';
 import { cutLength, logText } from './termtext.js';
 import { cssVars, loadFont, resolveTheme } from './theme.js';
-import { readClipboard, writeClipboard } from './clipboard.js';
+import { readClipboard, tooLongForGTK, writeClipboard } from './clipboard.js';
 import { osc52Text } from './osc52.js';
 import { createLatest } from './queue.js';
 
@@ -117,7 +117,8 @@ export function createController(api, { win = window, doc = document } = {}) {
   const programCopy = createLatest(writeClipboard);
 
   // What the user copies is newer than any text of a program that still waits.
-  function userCopy(text) {
+  async function userCopy(text) {
+    if (store.getState().boot?.platform === 'linux' && tooLongForGTK(text)) throw new Error(t('ctx.copyTooLong'));
     programCopy.drop();
     return writeClipboard(text);
   }
@@ -167,6 +168,7 @@ export function createController(api, { win = window, doc = document } = {}) {
         e.stopPropagation(); // neither reported nor taken as typing, which drops the selection
       }
     },
+    onCopy: (entry) => copySelection(entry).catch(fail),
     onClipboard(entry, data) {
       if (!store.getState().boot?.settings.programClipboard) return;
       // a window in use: the active tab of a visible window that has the keyboard

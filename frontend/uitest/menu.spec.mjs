@@ -139,7 +139,10 @@ test.describe('on a desktop', () => {
     const from = await id(page, 'ctx-terminal').boundingBox();
     await page.mouse.move(from.x + 8, from.y + from.height / 2);
     await page.evaluate(() => id('ctx-save-log').addEventListener('pointerenter', () => { window.crossed = true; }));
-    await page.mouse.move(...target, { steps: 12 });
+    const across = await id(page, 'ctx-save-log').boundingBox();
+    // few moves: within the delay on a slow machine too
+    await page.mouse.move(across.x + across.width - 8, across.y + across.height / 2);
+    await page.mouse.move(...target);
     expect(await page.evaluate(() => window.crossed), 'the way crosses another item').toBe(true);
     await page.waitForTimeout(300);
     await expect(id(page, 'ctx-reset-clear')).toBeVisible();
@@ -245,6 +248,35 @@ test.describe('on a desktop', () => {
     expect(await hasSelection(page, n)).toBe(true);
     await page.evaluate(() => window.written());
     await expect.poll(() => hasSelection(page, n)).toBe(false);
+  });
+
+  test('more text than the clipboard of Linux bears is not copied, and a message says so', async ({ page }) => {
+    const { n } = await session(page);
+    // the older text forms that GTK offers double every byte beyond ASCII
+    const fill = (letter, lines) => onTerm(page, n, (t, [char, count]) => new Promise((done) => {
+      t.reset();
+      t.write(char.repeat(63).concat('\r\n').repeat(count), done);
+    }), [letter, lines]);
+    const copyAll = async (keys) => {
+      await keyboard(page).focus(); // the button of the message had it
+      await onTerm(page, n, (t) => t.selectAll());
+      await page.keyboard.press(keys);
+    };
+    for (const [letter, fits, tooMany] of [['z', 3700, 3900], ['ї', 950, 1000]]) {
+      for (const keys of ['Control+Shift+C', 'Control+Insert']) {
+        await fill(letter, fits);
+        await copyAll(keys);
+        await expect.poll(async () => (await clipboard(page)).length, `${letter} ${keys}`).toBeGreaterThan(fits * 63);
+        await page.evaluate(() => navigator.clipboard.writeText('before'));
+        await fill(letter, tooMany);
+        await copyAll(keys);
+        await expect(id(page, 'toast')).toContainText('too much text for the clipboard');
+        expect(await clipboard(page), `${letter} ${keys}`).toBe('before');
+        expect(await hasSelection(page, n), 'the selection stays').toBe(true);
+        await id(page, 'toast').getByRole('button').click();
+        await expect(id(page, 'toast')).toHaveCount(0);
+      }
+    }
   });
 
   test('cut copies what ends at the cursor and deletes as many characters', async ({ page }) => {
