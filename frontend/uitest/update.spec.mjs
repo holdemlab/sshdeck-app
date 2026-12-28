@@ -54,11 +54,15 @@ const badge = (page) => id(page, 'update-badge');
 const requestUpdate = (page) => page.evaluate(() => window.sshdeckDebug.requestUpdate());
 const toasts = (page) => id(page, 'toast');
 
-// reloaded opens the page again and waits for the answer to its start check.
+// reloaded opens the page again, waits for the answer to its start check and
+// returns the calls it makes.
 async function reloaded(page, app) {
+  await page.goto('about:blank'); // the page before may be about to ask too
+  const made = calls(page);
   const answer = page.waitForResponse((r) => isCall(r, 'AutoCheckUpdate'));
   await load(page, app.url);
   await answer;
+  return made;
 }
 
 // held keeps the answers to a method back until the returned function is called.
@@ -91,8 +95,7 @@ test.describe('a copy that can replace itself', () => {
   // Red if the page does not ask at its start, asks twice or says more than the
   // badge and what About shows.
   test('a newer version found at start is marked and waits in About', async ({ page, app }) => {
-    const made = calls(page);
-    await reloaded(page, app);
+    const made = await reloaded(page, app);
     await expect(badge(page)).toHaveCount(1);
     await expect(badge(page)).toHaveAttribute('role', 'img');
     await expect(badge(page)).toHaveAttribute('aria-label', NOTICE.en.badge);
@@ -513,8 +516,7 @@ test.describe('the latest version', () => {
   test.use({ update: 'self:' });
 
   test('the start check marks nothing, and the tray event only shows About', async ({ page, app }) => {
-    const made = calls(page);
-    await reloaded(page, app);
+    const made = await reloaded(page, app);
     await expect(badge(page)).toHaveCount(0);
     await requestUpdate(page);
     await expect(id(page, 'dlg-settings')).toHaveAttribute('data-section', 'about');
