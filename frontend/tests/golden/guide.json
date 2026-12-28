@@ -98,7 +98,7 @@
         "on": "linux"
       },
       {
-        "p": "\"Terminal\", \"Reset\" puts the terminal back in order after a program left it garbled; \"Reset and clear\" also removes the scrollback. Neither types anything into the shell. A full-screen program does not notice a reset: most redraw with Ctrl+L, in tmux detach and attach again. \"Save session to a log\" writes the text the terminal keeps to a file you choose, once.",
+        "p": "\"Terminal\", \"Reset\" puts the terminal back in order after a program left it garbled; \"Reset and clear\" also removes the scrollback. Neither types anything into the shell. A full-screen program does not notice a reset: most redraw with Ctrl+L, in tmux detach and attach again. \"Save session to a log\" writes the text the terminal keeps to a file you choose, once. In tmux it also takes the history of the pane in front from tmux, which keeps 2000 lines unless its history-limit says otherwise.",
         "on": "linux"
       },
       {
@@ -276,7 +276,7 @@
         "on": "linux"
       },
       {
-        "p": "«Термінал», «Скинути» повертає термінал до ладу, якщо програма залишила його зіпсованим; «Скинути та очистити» ще й прибирає історію. Жоден пункт нічого не вводить в оболонку. Повноекранна програма не помічає скидання: більшість перемальовує екран після Ctrl+L, а в tmux від’єднайтеся від сеансу й приєднайтеся знову. «Зберегти сесію в лог» один раз записує текст, який зберігає термінал, у вибраний вами файл.",
+        "p": "«Термінал», «Скинути» повертає термінал до ладу, якщо програма залишила його зіпсованим; «Скинути та очистити» ще й прибирає історію. Жоден пункт нічого не вводить в оболонку. Повноекранна програма не помічає скидання: більшість перемальовує екран після Ctrl+L, а в tmux від’єднайтеся від сеансу й приєднайтеся знову. «Зберегти сесію в лог» один раз записує текст, який зберігає термінал, у вибраний вами файл. У tmux береться також історія активної панелі: tmux зберігає 2000 рядків, якщо в його налаштуваннях не задано інший history-limit.",
         "on": "linux"
       },
       {

@@ -39,10 +39,26 @@ function linesOf(buffer) {
   return lines;
 }
 
+const MAX_LOG_BYTES = 32 << 20; // what SaveLog takes
+
+// lastBytes is the end of a text that is longer than that.
+function lastBytes(text) {
+  if (text.length * 3 <= MAX_LOG_BYTES) return text;
+  const bytes = new TextEncoder().encode(text);
+  if (bytes.length <= MAX_LOG_BYTES) return text;
+  let at = bytes.length - MAX_LOG_BYTES;
+  while ((bytes[at] & 0xc0) === 0x80) at++; // not from the middle of a character
+  return new TextDecoder().decode(bytes.subarray(at));
+}
+
 // logText is the retained text: the normal buffer, then the alternate screen if
-// it is active.
-export function logText(buffers) {
+// it is active, or in its place the history that tmux has of it.
+export function logText(buffers, history) {
   const lines = linesOf(buffers.normal);
-  if (buffers.active.type === 'alternate') lines.push('', ...linesOf(buffers.alternate));
-  return `${lines.join('\n')}\n`;
+  if (buffers.active.type === 'alternate') {
+    lines.push('');
+    if (history) lines.push(history.replace(/\n$/, ''));
+    else lines.push(...linesOf(buffers.alternate));
+  }
+  return lastBytes(`${lines.join('\n')}\n`);
 }

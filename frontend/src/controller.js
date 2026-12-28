@@ -432,9 +432,21 @@ export function createController(api, { win = window, doc = document } = {}) {
     entry.term.scrollToBottom();
   }
 
+  const savingLog = new Set(); // tab ids
+
   async function saveLog(entry) {
-    const name = await api.saveLog(entry.id, logText(entry.term.buffer));
-    toast('info', t('log.saved', name));
+    if (savingLog.has(entry.id)) return;
+    savingLog.add(entry.id);
+    try {
+      const { buffer } = entry.term;
+      // a full-screen program has no history here; tmux has its own
+      const history = buffer.active.type === 'alternate' ? await api.tmuxHistory(entry.id).catch(() => '') : '';
+      const full = buffer.active.type === 'alternate';
+      const name = await api.saveLog(entry.id, logText(buffer, history));
+      toast('info', t(!full ? 'log.saved' : history ? 'log.savedTmux' : 'log.savedScreen', name));
+    } finally {
+      savingLog.delete(entry.id);
+    }
   }
 
   function openFind(id) {
