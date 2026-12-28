@@ -44,8 +44,11 @@ const (
 // signal goes to, also under a login shell that stays around. The grep for the
 // lines goes without: that of musl and busybox systems leaves a process behind
 // for a second, here one for every file. With the flag r, plain text, grep
-// compares bytes (LC_ALL=C): musl stops at bytes that are not UTF-8.
-const findScript = `IFS= read -r d || exit 2; IFS= read -r o || exit 2; IFS= read -r c || exit 2; ` +
+// compares bytes (LC_ALL=C): musl stops at bytes that are not UTF-8. With the
+// flag b, names in code pages, everything does, from before the patterns are
+// read: the ash of musl cannot match them in another locale.
+const findScript = `IFS= read -r d || exit 2; IFS= read -r o || exit 2; ` +
+	`case "$o" in *b*) LC_ALL=C; export LC_ALL ;; esac; IFS= read -r c || exit 2; ` +
 	`IFS= read -r U || exit 2; IFS= read -r u || exit 2; ` +
 	`N=-name; case "$o" in *I*) N=-iname ;; esac; ` +
 	`q=; case "$o" in *r*) q="env LC_ALL=C" ;; esac; ` +
@@ -65,10 +68,10 @@ const findScript = `IFS= read -r d || exit 2; IFS= read -r o || exit 2; IFS= rea
 	`case "$d" in "~") d=$HOME ;; "~/"*) d=$HOME/${d#??} ;; esac; ` +
 	`ls -d "$d/." >/dev/null || exit 3; ` +
 	`H=-H; case "$o" in *L*) H=-L ;; esac; ` +
-	`if echo "$U" | grep -i -E -e "$u" >/dev/null 2>&1; then :; ` +
+	`case "$o" in *b*) ;; *) if echo "$U" | grep -i -E -e "$u" >/dev/null 2>&1; then :; ` +
 	`else l=; for k in C.UTF-8 en_US.UTF-8; do ` +
 	`if echo "$U" | LC_ALL=$k grep -i -E -e "$u" >/dev/null 2>&1; then l=$k; break; fi; done; ` +
-	`case "$l" in "") case "$o" in *u*) exit 6 ;; esac ;; *) LC_ALL=$l; export LC_ALL ;; esac; fi; ` +
+	`case "$l" in "") case "$o" in *u*) exit 6 ;; esac ;; *) LC_ALL=$l; export LC_ALL ;; esac; fi ;; esac; ` +
 	`g=-E; case "$o" in *i*) g="$g -i" ;; esac; case "$o" in *w*) g="$g -w" ;; esac; ` +
 	`m=; case "$o" in *1*) m="-m 1" ;; esac; ` +
 	`case "$c" in "") set -- "$@" -print ;; ` +
@@ -83,19 +86,21 @@ const findScript = `IFS= read -r d || exit 2; IFS= read -r o || exit 2; IFS= rea
 
 // FileQuery is what a file search looks for.
 type FileQuery struct {
-	Dir         string `json:"dir"`
-	Ignore      string `json:"ignore"` // folders left out, separated by ':'; "" none
-	Name        string `json:"name"`   // "" any
-	Recursive   bool   `json:"recursive"`
-	FollowLinks bool   `json:"followLinks"`
-	Pattern     bool   `json:"pattern"` // Name is a shell pattern
-	NameCase    bool   `json:"nameCase"`
-	SkipHidden  bool   `json:"skipHidden"`
-	Content     string `json:"content"` // "" names only
-	Words       bool   `json:"words"`
-	Regex       bool   `json:"regex"`
-	ContentCase bool   `json:"contentCase"`
-	FirstHit    bool   `json:"firstHit"`
+	Dir             string `json:"dir"`
+	Ignore          string `json:"ignore"` // folders left out, separated by ':'; "" none
+	Name            string `json:"name"`   // "" any
+	Recursive       bool   `json:"recursive"`
+	FollowLinks     bool   `json:"followLinks"`
+	Pattern         bool   `json:"pattern"` // Name is a shell pattern
+	NameCase        bool   `json:"nameCase"`
+	NameCharsets    bool   `json:"nameCharsets"` // also as code pages write Name
+	SkipHidden      bool   `json:"skipHidden"`
+	Content         string `json:"content"` // "" names only
+	Words           bool   `json:"words"`
+	Regex           bool   `json:"regex"`
+	ContentCase     bool   `json:"contentCase"`
+	ContentCharsets bool   `json:"contentCharsets"` // also as code pages write Content
+	FirstHit        bool   `json:"firstHit"`
 }
 
 // FileHit is one row of a result.
@@ -143,7 +148,8 @@ func (w *lineWriter) Write(p []byte) (int, error) {
 // findOutput reads what findScript prints and calls stop when there is one row
 // too many.
 type findOutput struct {
-	content   bool // a file is followed by its matching lines and "="
+	content   bool   // a file is followed by its matching lines and "="
+	word      string // searched in all encodings: it tells how to decode a line
 	hits      []FileHit
 	ran       bool   // findSign came: the search runs
 	file      string // the file whose lines follow; "" between files
@@ -171,7 +177,7 @@ func (o *findOutput) read(line string) bool {
 					return ' '
 				}
 				return r
-			}, strings.ToValidUTF8(text, string(utf8.RuneError)))
+			}, strings.ToValidUTF8(legible(text, o.word), string(utf8.RuneError)))
 			o.found = true
 			o.add(FileHit{Path: o.file, Line: at, Text: strings.TrimSpace(text)})
 		}
@@ -262,6 +268,36 @@ func beyondASCII(s string) bool {
 	return strings.ContainsFunc(s, func(r rune) bool { return r >= utf8.RuneSelf })
 }
 
+// encoded is the text of the fields that are also searched as code pages write
+// it, "" for a field that is not: it takes a box and letters outside ASCII.
+func (q FileQuery) encoded() (name, content string) {
+	if n := strings.TrimSpace(q.Name); q.NameCharsets && beyondASCII(n) {
+		name = n
+	}
+	if q.ContentCharsets && beyondASCII(q.Content) {
+		content = q.Content
+	}
+	return name, content
+}
+
+// refuseEncoded refuses what a search in all encodings would not find: it
+// compares bytes.
+func (q FileQuery) refuseEncoded() error {
+	name, content := q.encoded()
+	switch {
+	case name == "" && content == "":
+	case name != "" && !q.NameCase:
+		return invalidField("name", `"All encodings" compares letters outside ASCII exactly: switch "Match case" on`)
+	case name != "" && q.Pattern && strings.ContainsAny(name, "?["):
+		return invalidField("name", `"All encodings" works without ? and [ in a shell pattern`)
+	case q.Content != "" && (q.Words || q.Regex):
+		return invalidField("content", `"All encodings" works without "Whole words" and "Regular expression"`)
+	case beyondASCII(q.Content) && !q.ContentCase:
+		return invalidField("content", `"All encodings" compares letters outside ASCII exactly: switch "Match case" on`)
+	}
+	return nil
+}
+
 // input checks a query and makes the standard input of findScript.
 func (q FileQuery) input() ([]byte, error) {
 	dir, err := checkDir(q.Dir)
@@ -287,6 +323,10 @@ func (q FileQuery) input() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := q.refuseEncoded(); err != nil {
+		return nil, err
+	}
+	nameAll, contentAll := q.encoded()
 
 	named, content := name != "", q.Content != ""
 	var flags strings.Builder
@@ -302,8 +342,9 @@ func (q FileQuery) input() ([]byte, error) {
 		{'w', content && q.Words},
 		{'1', content && q.FirstHit},
 		// only there do case, ? and [ or the expression depend on the locale
-		{'u', beyondASCII(name) && (!q.NameCase || q.Pattern && strings.ContainsAny(name, "?[")) ||
-			beyondASCII(q.Content) && (!q.ContentCase || q.Words || q.Regex)},
+		{'b', nameAll != ""},
+		{'u', nameAll == "" && (beyondASCII(name) && (!q.NameCase || q.Pattern && strings.ContainsAny(name, "?[")) ||
+			beyondASCII(q.Content) && (!q.ContentCase || q.Words || q.Regex))},
 		// plain text is compared byte by byte, unless its letters outside ASCII
 		// are to be found in either case
 		{'r', content && !q.Regex && !q.Words && (q.ContentCase || !beyondASCII(q.Content))},
@@ -324,6 +365,9 @@ func (q FileQuery) input() ([]byte, error) {
 		}
 		expr = b.String()
 	}
+	if contentAll != "" {
+		expr = "(" + strings.Join(charsetVariants(expr), "|") + ")"
+	}
 
 	switch {
 	case !named:
@@ -334,8 +378,15 @@ func (q FileQuery) input() ([]byte, error) {
 		name = "*" + name + "*"
 	}
 
+	patterns := []string{name}
+	if nameAll != "" {
+		patterns = charsetVariants(name)
+	}
 	lines := append([]string{dir, flags.String(), expr, "Ж", "ж"}, names...)
-	lines = append(append(lines, paths...), "n"+name)
+	lines = append(lines, paths...)
+	for _, p := range patterns {
+		lines = append(lines, "n"+p)
+	}
 	return []byte(strings.Join(lines, "\n") + "\n"), nil
 }
 
@@ -375,7 +426,8 @@ func (s *Service) FindFiles(id uint64, q FileQuery) (FileSearchResult, error) {
 	ctx, stop := context.WithTimeout(user, cmp.Or(s.findTimeout, FindTimeout))
 	defer stop()
 
-	out := &findOutput{content: q.Content != "", hits: []FileHit{}, end: -1, stop: stop}
+	_, word := q.encoded()
+	out := &findOutput{content: q.Content != "", word: word, hits: []FileHit{}, end: -1, stop: stop}
 	var errOut tail
 	status, err := s.runScript(ctx, session.ID(id), local, findScript, input, &lineWriter{read: out.read}, &errOut)
 

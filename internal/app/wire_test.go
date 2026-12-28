@@ -62,7 +62,7 @@ func TestJSONFieldNames(t *testing.T) {
 		"FileHit":          {app.FileHit{}, "path line text"},
 		"FolderList":       {app.FolderList{}, "dir parent folders truncated"},
 		"FileQuery": {app.FileQuery{}, "dir ignore name recursive followLinks pattern nameCase skipHidden " +
-			"content words regex contentCase firstHit"},
+			"content words regex contentCase firstHit nameCharsets contentCharsets"},
 	} {
 		raw, err := json.Marshal(c.v)
 		check(t, err)

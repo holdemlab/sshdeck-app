@@ -9,7 +9,8 @@ import { Button, Field, Modal, plain } from './Modal.js';
 const TIMEOUT_SECONDS = 30; // FindTimeout of the service
 const DEFAULTS = {
   dir: '~', ignoreOn: true, ignore: '/proc:/sys:/dev', name: '', recursive: true, followLinks: false, pattern: true,
-  nameCase: true, skipHidden: false, content: '', words: false, regex: false, contentCase: true, firstHit: false,
+  nameCase: true, nameCharsets: false, skipHidden: false, content: '', words: false, regex: false, contentCase: true,
+  contentCharsets: false, firstHit: false,
 };
 
 export function FindFilesDialog({ c, dialog }) {
@@ -126,6 +127,7 @@ export function FindFilesDialog({ c, dialog }) {
             ${check('ff-follow', 'followLinks', 'files.followLinks')}
             ${check('ff-pattern', 'pattern', 'files.pattern', noName)}
             ${check('ff-name-case', 'nameCase', 'files.case', noName)}
+            ${check('ff-name-charsets', 'nameCharsets', 'files.charsets', noName)}
             ${check('ff-hidden', 'skipHidden', 'files.skipHidden')}
           </div>
           <div class="find-group" role="group" aria-label=${t('files.contentGroup')} data-testid="ff-content-group">
@@ -134,6 +136,7 @@ export function FindFilesDialog({ c, dialog }) {
             ${check('ff-words', 'words', 'files.words', noContent)}
             ${check('ff-regex', 'regex', 'files.regex', noContent)}
             ${check('ff-content-case', 'contentCase', 'files.case', noContent)}
+            ${check('ff-content-charsets', 'contentCharsets', 'files.charsets', noContent)}
             ${check('ff-first', 'firstHit', 'files.firstHit', noContent)}
           </div>
         </div>
@@ -201,15 +204,15 @@ function FolderPicker({ c, id, start, onClose, onChoose }) {
   };
 
   return html`
-    <${Modal} testid="dlg-folder" title=${t('files.pick')} form onClose=${onClose} footer=${html`
-      <${Button} data-testid="fp-cancel" data-autofocus onClick=${onClose}>${t('common.cancel')}<//>
-      <${Button} kind="primary" data-testid="fp-choose" disabled=${!list}
-        onClick=${() => onChoose(list.dir)}>${t('files.choose')}<//>`}>
-      <p class="folder-path" data-testid="fp-path">${list?.dir}</p>
+    <${Modal} testid="dlg-folder" className="chooser" title=${t('files.pick')} form onClose=${onClose} footer=${html`
       ${error && html`<p class="form-error" role="alert" data-testid="form-error">${c.describe(error)}</p>`}
       ${(loading || (list && (!list.folders.length || list.truncated))) && html`<p role="status" data-testid="fp-status">
         ${loading ? t('common.loading') : list.truncated ? t('files.foldersTruncated', list.folders.length) : t('files.noFolders')}
       </p>`}
+      <${Button} data-testid="fp-cancel" data-autofocus onClick=${onClose}>${t('common.cancel')}<//>
+      <${Button} kind="primary" data-testid="fp-choose" disabled=${!list || loading}
+        onClick=${() => onChoose(list.dir)}>${t('files.choose')}<//>`}>
+      <p class="folder-path" data-testid="fp-path">${list?.dir}</p>
       <ul class="list folder-list" data-testid="fp-list" ref=${rows} onKeyDown=${arrows}>
         ${list?.parent && html`<li key="..">
           <button type="button" class="btn" data-testid="fp-up" aria-label=${t('files.up')} onClick=${() => enter(list.parent)}>..</button>

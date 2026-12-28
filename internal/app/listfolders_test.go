@@ -461,12 +461,14 @@ func TestListFoldersEndsOnTheServer(t *testing.T) {
 	}
 }
 
-// Red if each folder starts a timeout: that of musl and busybox systems leaves
-// a process behind for a second.
+// Red if each folder starts a timeout, whose kind on musl and busybox systems
+// leaves a process behind for a second, or each link starts a program.
 func TestListFoldersStartsFewTimeouts(t *testing.T) {
 	t.Parallel()
 	bin := folderTools(t, "", false)
 	script(t, bin+"/timeout", `echo x >>"${0%/*}/timeouts"; exec `+installed(t)("timeout")+` "$@"`)
+	check(t, os.Remove(bin+"/test"))
+	script(t, bin+"/test", `echo x >>"${0%/*}/tests"; exec `+installed(t)("test")+` "$@"`)
 	root := t.TempDir()
 	const folders = 40
 	for i := range folders {
@@ -483,6 +485,48 @@ func TestListFoldersStartsFewTimeouts(t *testing.T) {
 	}
 	if n := strings.Count(string(read(t, bin+"/timeouts")), "x"); n > 5 {
 		t.Errorf("timeout was started %d times", n)
+	}
+	if b, err := os.ReadFile(bin + "/tests"); err == nil {
+		t.Errorf("test was started %d times for %d links", strings.Count(string(b), "x"), folders)
+	}
+}
+
+// Red if the first look into a folder, which hangs on a dead mount as the
+// reading does, is not under the server's limit too.
+func TestListFoldersFirstLookEndsOnTheServer(t *testing.T) {
+	t.Parallel()
+	bin := folderTools(t, "", false)
+	script(t, bin+"/timeout", `[ "$1" = --foreground ] && shift; shift; exec `+installed(t)("timeout")+` --foreground 1 "$@"`)
+	check(t, os.Remove(bin+"/ls"))
+	script(t, bin+"/ls", `echo $$ >"${0%/*}/pid"; exec /bin/sleep 20`)
+	root := t.TempDir()
+	srv := newFindServer(t, realShell(bin, root, root))
+	f := newFixture(t)
+	id, _ := srv.sessionOn(f, "a")
+	got, err := listFolders(t, f, id, "~")
+	if app.CodeOf(err) != app.CodeIO {
+		t.Errorf("got %+v, %v; want E_IO", got, err)
+	}
+	pid := startedPid(t, bin+"/pid")
+	eventually(t, fmt.Sprintf("ls (process %d) to end", pid), func() bool { return syscall.Kill(pid, 0) != nil })
+}
+
+// Red if a find that did not get to its end passes for a whole list.
+func TestListFoldersFindFails(t *testing.T) {
+	t.Parallel()
+	for name, end := range map[string]string{"status 2": "exit 2", "killed": "kill -9 $$", "not there": "exit 127"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			bin := folderTools(t, "", false)
+			check(t, os.Remove(bin+"/find"))
+			script(t, bin+"/find", "echo ./plain; "+end)
+			root := t.TempDir()
+			check(t, os.Mkdir(root+"/plain", 0o700))
+			srv := newFindServer(t, realShell(bin, root, root))
+			f := newFixture(t)
+			id, _ := srv.sessionOn(f, "a")
+			wantListFail(t, f, id, "~", app.CodeIO, listFailed)
+		})
 	}
 }
 

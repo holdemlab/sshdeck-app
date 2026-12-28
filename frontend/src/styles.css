@@ -450,7 +450,8 @@ input[type=radio] { flex: none; width: 16px; height: 16px; margin: 0; accent-col
 .find-group { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .check.off { color: var(--subtext0); cursor: default; }
 .find input:disabled { color: var(--subtext0); }
-.modal.find .form-error { max-height: 6em; overflow-y: auto; }
+.modal.find .form-error, .modal.chooser .form-error { max-height: 6em; overflow-y: auto; }
+.chooser [role=status] { width: 100%; }
 .folder-path { font-family: var(--mono-font); font-size: 12px; overflow-wrap: anywhere; }
 .folder-list .btn { width: 100%; justify-content: flex-start; white-space: pre-wrap; overflow-wrap: anywhere; text-align: left; }
 .settings .modal-body { flex: 1; padding: 0; overflow: hidden; }

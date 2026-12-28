@@ -39,6 +39,15 @@ const answer = (page, method, handle) => page.route('**/wails/runtime', async (r
   return route.fulfill({ json: await handle(sent.args.args) });
 });
 
+const focusInside = (page) => chooser(page).evaluate((el) => el.contains(document.activeElement));
+// the message is above the buttons, where a long list cannot hide it
+const inFooter = async (page, testid) => {
+  const message = chooser(page).locator(`footer [data-testid=${testid}]`);
+  await expect(message).toBeInViewport({ ratio: 1 });
+  const [m, button] = await Promise.all([message.boundingBox(), id(page, 'fp-choose').boundingBox()]);
+  expect(m.y + m.height, `${testid} is above the buttons`).toBeLessThanOrEqual(button.y + 1);
+};
+
 const MARKUP = '<img src=x onerror="window.pwned=1">';
 
 async function tree(app) {
@@ -166,10 +175,80 @@ test('while a folder is read, and when the list is cut', async ({ page, app }) =
   });
   await choose(page, '/big');
   await expect(id(page, 'fp-status')).toHaveText('Loading…');
+  await expect(id(page, 'fp-choose')).toBeDisabled();
+  expect(await focusInside(page), 'the focus left the chooser').toBe(true);
   await expect(rows(page)).toHaveCount(0);
   release();
   await expect(rows(page)).toHaveText(['one', 'two', 'three']);
   await expect(id(page, 'fp-status')).toHaveText('Showing the first 3 folders.');
+  await expect(id(page, 'fp-choose')).toBeEnabled();
+});
+
+test('at the end of a long list the reading and its failure are in view', async ({ page, app }) => {
+  await load(page, app.url);
+  await openWindow(page);
+  const folders = Array.from({ length: 60 }, (_, i) => `d${i + 10}`);
+  let fail;
+  await page.route('**/wails/runtime', async (route) => {
+    const sent = route.request().postDataJSON();
+    if (!sent?.args?.methodName?.endsWith('.Service.ListFolders')) return route.fallback();
+    const dir = sent.args.args[1];
+    if (dir === '/big') return route.fulfill({ json: { dir, parent: '/', folders, truncated: false } });
+    await new Promise((resolve) => { fail = resolve; });
+    return route.fallback(); // the real service: there is no such folder
+  });
+  await choose(page, '/big');
+  await expect(rows(page)).toHaveCount(60);
+  await rows(page).last().click();
+  await expect(id(page, 'fp-status')).toHaveText('Loading…');
+  await inFooter(page, 'fp-status');
+  await expect.poll(() => typeof fail).toBe('function');
+  fail();
+  await inFooter(page, 'form-error');
+  await expect(current(page)).toHaveText('/big');
+  await expect(id(page, 'fp-choose')).toBeEnabled();
+});
+
+test('while a clicked folder is read, nothing else can be chosen than what is shown', async ({ page, app }) => {
+  await load(page, app.url);
+  await openWindow(page);
+  const held = [];
+  await answer(page, 'ListFolders', async ([, dir]) => {
+    if (dir !== '/top') await new Promise((resolve) => { held.push(resolve); });
+    return { dir, parent: dir === '/top' ? '/' : '/top', folders: ['one', 'two'], truncated: false };
+  });
+  await choose(page, '/top');
+  await expect(rows(page)).toHaveText(['one', 'two']);
+  await rows(page).first().click();
+  await expect(id(page, 'fp-status')).toHaveText('Loading…');
+  await expect(id(page, 'fp-choose')).toBeDisabled();
+  expect(await focusInside(page), 'the focus left the chooser').toBe(true);
+  // a second click takes the place of the first one or is ignored
+  if (await rows(page).count()) await rows(page).last().click();
+  await expect.poll(() => held.length).toBeGreaterThan(0);
+  await expect.poll(() => {
+    held.splice(0).forEach((release) => release());
+    return id(page, 'fp-choose').isEnabled();
+  }).toBe(true);
+  const shown = await current(page).textContent();
+  expect(['/top/one', '/top/two']).toContain(shown);
+  await id(page, 'fp-choose').click();
+  await expect(id(page, 'ff-dir')).toHaveValue(shown);
+});
+
+test('no folder is chosen while a search runs', async ({ page, app }) => {
+  await load(page, app.url);
+  await openWindow(page);
+  let release;
+  await answer(page, 'FindFiles', async () => {
+    await new Promise((resolve) => { release = resolve; });
+    return hits(1);
+  });
+  await id(page, 'ff-search').click();
+  await expect(id(page, 'ff-pick')).toBeDisabled();
+  await expect.poll(() => typeof release).toBe('function');
+  release();
+  await expect(id(page, 'ff-pick')).toBeEnabled();
 });
 
 test.describe('a folder that takes for ever', () => {

@@ -23,14 +23,16 @@ const (
 //
 // Status 3 is a folder that cannot be entered or read, 4 a find that failed and
 // 124 the time limit, which busybox reports as 143. timeout stands before the
-// one find that reads the folder, never before each name. Names with a line
-// break are left out, and so is what is not a folder by its printed name.
+// first look and before the one find that reads the folder, never before each
+// name. Names with a line break are left out, and so is what is not a folder by
+// its printed name, the links to files among them.
 const listScript = `IFS= read -r d || exit 2; case "$d" in "~") d=$HOME ;; "~/"*) d=$HOME/${d#??} ;; esac; ` +
-	`cd "$d" || exit 3; ls "$d/." >/dev/null || exit 3; ` +
+	`cd "$d" || exit 3; ` +
 	`t=; for k in "timeout --foreground 15" "timeout 15"; do $k sh -c : >/dev/null 2>&1; ` +
 	`case $? in 0 | 124) t=$k; break ;; esac; done; ` +
+	`$t ls "$d/." >/dev/null || exit 3; ` +
 	`NL=$(echo; echo .); NL=${NL%.}; echo; echo ` + findSign + `; pwd; ` +
-	`{ $t find . -mindepth 1 -maxdepth 1 -name "*$NL*" -o -type d -print -o -type l -exec test -d "{}" ";" -print; ` +
+	`{ $t find . -mindepth 1 -maxdepth 1 -name "*$NL*" -o -type d -print -o -type l -print; ` +
 	`echo "=$?"; } | while IFS= read -r f; do case "$f" in ` +
 	`./?*) if [ -d "$f" ]; then printf "%s" "${f#./}"; echo; fi ;; ` +
 	`=0 | =1) echo ;; =124 | =143) exit 124 ;; =*) exit 4 ;; esac; done`

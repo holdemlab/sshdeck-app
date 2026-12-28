@@ -82,6 +82,7 @@ test('fixed strings', () => {
     'files.words': ['Whole words', 'Цілі слова'],
     'files.regex': ['Regular expression', 'Регулярний вираз'],
     'files.firstHit': ['First match only', 'Лише перший збіг'],
+    'files.charsets': ['All encodings', 'Усі кодування'],
     'files.search': ['Find', 'Знайти'],
     'files.stop': ['Stop', 'Зупинити'],
     'files.searching': ['Searching…', 'Пошук…'],

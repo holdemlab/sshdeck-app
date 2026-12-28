@@ -14,3 +14,7 @@ var LogName = logName
 
 // SetFindTimeout shortens FindTimeout for one service, before its first search.
 func SetFindTimeout(s *Service, d time.Duration) { s.findTimeout = d }
+
+// CharsetVariants is what a search for text in all encodings looks for. Its
+// byte values cannot be told apart through a result.
+var CharsetVariants = charsetVariants

@@ -14,12 +14,12 @@ const desktop = () => test.skip(isPhone(test.info()), 'the same on both');
 
 // Every element of the window with a test id, in the order of the page.
 const WHERE = ['ff-where', 'ff-dir', 'ff-pick', 'ff-ignore-on', 'ff-ignore'];
-const NAME = ['ff-name-group', 'ff-name', 'ff-recursive', 'ff-follow', 'ff-pattern', 'ff-name-case', 'ff-hidden'];
-const CONTENT = ['ff-content-group', 'ff-content', 'ff-words', 'ff-regex', 'ff-content-case', 'ff-first'];
+const NAME = ['ff-name-group', 'ff-name', 'ff-recursive', 'ff-follow', 'ff-pattern', 'ff-name-case', 'ff-name-charsets', 'ff-hidden'];
+const CONTENT = ['ff-content-group', 'ff-content', 'ff-words', 'ff-regex', 'ff-content-case', 'ff-content-charsets', 'ff-first'];
 const WHAT = ['ff-what', ...NAME, ...CONTENT];
 const FOOTER = ['ff-cancel', 'ff-search'];
 const ON = ['ff-ignore-on', 'ff-recursive', 'ff-pattern', 'ff-name-case', 'ff-content-case'];
-const OFF = ['ff-follow', 'ff-hidden', 'ff-words', 'ff-regex', 'ff-first'];
+const OFF = ['ff-follow', 'ff-name-charsets', 'ff-hidden', 'ff-words', 'ff-regex', 'ff-content-charsets', 'ff-first'];
 
 const testIds = (locator) => locator.locator('[data-testid]').evaluateAll((all) => all.map((e) => e.dataset.testid));
 
@@ -56,9 +56,9 @@ const TEXTS = {
     title: 'Find file',
     labels: { 'ff-dir': 'Start at', 'ff-pick': 'Choose a folder', 'ff-ignore-on': 'Ignore folders', 'ff-ignore': 'Folders to ignore',
       'ff-name-group': 'Name', 'ff-name': 'File name', 'ff-recursive': 'Search in subfolders',
-      'ff-follow': 'Follow symbolic links', 'ff-pattern': 'Shell pattern (*, ?)', 'ff-name-case': 'Match case',
+      'ff-follow': 'Follow symbolic links', 'ff-pattern': 'Shell pattern (*, ?)', 'ff-name-case': 'Match case', 'ff-name-charsets': 'All encodings',
       'ff-hidden': 'Skip hidden', 'ff-content-group': 'Content', 'ff-content': 'File content', 'ff-words': 'Whole words',
-      'ff-regex': 'Regular expression', 'ff-content-case': 'Match case', 'ff-first': 'First match only' },
+      'ff-regex': 'Regular expression', 'ff-content-case': 'Match case', 'ff-content-charsets': 'All encodings', 'ff-first': 'First match only' },
     hints: ['A full path, or ~ for the home folder', 'Folder names or full paths, separated by a colon'],
     buttons: ['Cancel', 'Find'],
     none: 'Nothing found',
@@ -68,9 +68,9 @@ const TEXTS = {
     labels: { 'ff-dir': 'Почати з', 'ff-pick': 'Вибрати теку', 'ff-ignore-on': 'Ігнорувати теки', 'ff-ignore': 'Теки, які ігнорувати',
       'ff-name-group': 'Назва', 'ff-name': 'Назва файлу', 'ff-recursive': 'Шукати в підтеках',
       'ff-follow': 'Переходити за символічними посиланнями', 'ff-pattern': 'Шаблон оболонки (*, ?)',
-      'ff-name-case': 'Враховувати регістр', 'ff-hidden': 'Пропускати приховані', 'ff-content-group': 'Вміст',
+      'ff-name-case': 'Враховувати регістр', 'ff-name-charsets': 'Усі кодування', 'ff-hidden': 'Пропускати приховані', 'ff-content-group': 'Вміст',
       'ff-content': 'Вміст файлу', 'ff-words': 'Цілі слова', 'ff-regex': 'Регулярний вираз',
-      'ff-content-case': 'Враховувати регістр', 'ff-first': 'Лише перший збіг' },
+      'ff-content-case': 'Враховувати регістр', 'ff-content-charsets': 'Усі кодування', 'ff-first': 'Лише перший збіг' },
     hints: ['Повний шлях або ~ для домашньої теки', 'Назви тек або повні шляхи, розділені двокрапкою'],
     buttons: ['Скасувати', 'Знайти'],
     none: 'Нічого не знайдено',
@@ -135,8 +135,8 @@ test('a field that is empty switches its options off, and the query is what the 
     await expect.poll(() => asked.length).toBe(before + 1);
     return asked.at(-1);
   };
-  const nameOptions = ['ff-pattern', 'ff-name-case'];
-  const contentOptions = ['ff-words', 'ff-regex', 'ff-content-case', 'ff-first'];
+  const nameOptions = ['ff-pattern', 'ff-name-case', 'ff-name-charsets'];
+  const contentOptions = ['ff-words', 'ff-regex', 'ff-content-case', 'ff-content-charsets', 'ff-first'];
   const off = async (testids, is) => {
     for (const testid of testids) {
       await expect(id(page, testid), testid).toBeEnabled({ enabled: !is });
@@ -144,7 +144,8 @@ test('a field that is empty switches its options off, and the query is what the 
     }
   };
   const fresh = { dir: '~', ignore: '/proc:/sys:/dev', name: '', recursive: true, followLinks: false, pattern: true,
-    nameCase: true, skipHidden: false, content: '', words: false, regex: false, contentCase: true, firstHit: false };
+    nameCase: true, skipHidden: false, content: '', words: false, regex: false, contentCase: true, firstHit: false,
+    nameCharsets: false, contentCharsets: false };
 
   await off([...nameOptions, ...contentOptions], true);
   await off(['ff-recursive', 'ff-follow', 'ff-hidden'], false);
@@ -162,7 +163,8 @@ test('a field that is empty switches its options off, and the query is what the 
   await expect(id(page, 'ff-ignore')).toHaveValue('/proc:/sys:/dev');
   await id(page, 'ff-dir').fill('/srv');
   const changed = { dir: '/srv', ignore: '', name: 'n', recursive: false, followLinks: true, pattern: false,
-    nameCase: false, skipHidden: true, content: 'c d', words: true, regex: true, contentCase: false, firstHit: true };
+    nameCase: false, skipHidden: true, content: 'c d', words: true, regex: true, contentCase: false, firstHit: true,
+    nameCharsets: true, contentCharsets: true };
   expect(await query()).toEqual(changed);
 
   // switched off, a box keeps what it holds
