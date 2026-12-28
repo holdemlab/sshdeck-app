@@ -249,7 +249,7 @@ button:disabled { cursor: default; opacity: .5; }
 .pane { flex: 1; min-height: 0; display: flex; }
 .pane.hidden { display: none; }
 .pane-main { flex: 1; min-width: 0; position: relative; display: flex; flex-direction: column; }
-.terminal { flex: 1; min-height: 0; position: relative; margin: 6px 0 4px 8px; }
+.pane-main > .terminal { flex: 1; min-height: 0; position: relative; margin: 6px 0 4px 8px; }
 .term-host { position: absolute; inset: 0; overflow: hidden; }
 .term-host .xterm { height: 100%; }
 .xterm .xterm-viewport { background-color: transparent !important; }
@@ -626,7 +626,7 @@ input[type=radio] { flex: none; width: 16px; height: 16px; margin: 0; accent-col
 
 .badge { position: absolute; top: 8px; right: 8px; width: 8px; height: 8px; border-radius: 50%; background: var(--peach); }
 
-[data-layout=phone] .terminal { margin: 4px 0 2px 4px; }
+[data-layout=phone] .pane-main > .terminal { margin: 4px 0 2px 4px; }
 
 /* A sheet and a full-screen form reach the edges; their content does not. */
 [data-layout=phone] .backdrop { align-items: flex-end; padding: var(--inset-top) var(--inset-right) 0 var(--inset-left); }
