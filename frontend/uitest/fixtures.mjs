@@ -2,7 +2,7 @@
 // used: data-testid values, data-* attributes and window.sshdeckDebug.
 import { test as base, expect } from '@playwright/test';
 import { spawn } from 'node:child_process';
-import { generateKeyPairSync } from 'node:crypto';
+import { generateKeyPairSync, randomInt } from 'node:crypto';
 import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import net from 'node:net';
 import os from 'node:os';
@@ -15,8 +15,10 @@ export const PASSWORD = process.env.SSH_PASSWORD;
 export function freePort() {
   return new Promise((resolve, reject) => {
     const s = net.createServer();
-    s.on('error', reject);
-    s.listen(0, '127.0.0.1', () => {
+    // Below the ports a system gives to outgoing connections: one of those
+    // could be taken again before the app listens on it.
+    s.once('error', (err) => (err.code === 'EADDRINUSE' ? resolve(freePort()) : reject(err)));
+    s.listen(randomInt(20000, 32000), '127.0.0.1', () => {
       const { port } = s.address();
       s.close(() => resolve(port));
     });
