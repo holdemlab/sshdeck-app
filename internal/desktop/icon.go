@@ -15,12 +15,19 @@ var IconSizes = [...]int{32, 48, 64, 128, 256}
 var (
 	background = color.NRGBA{R: 0x1e, G: 0x1e, B: 0x2e, A: 0xff}
 	mark       = color.NRGBA{R: 0xcb, G: 0xa6, B: 0xf7, A: 0xff}
+	badge      = color.NRGBA{R: 0xf3, G: 0x8b, B: 0xa8, A: 0xff}
 	// the ">_" of the Android icon, as line segments in a 72-unit square
 	strokes = [...][4]float64{{16, 21, 31, 36}, {31, 36, 16, 51}, {39, 51, 57, 51}}
 )
 
 // IconPNG is the app icon, size x size pixels, as a PNG file.
-func IconPNG(size int) ([]byte, error) {
+func IconPNG(size int) ([]byte, error) { return iconPNG(size, false) }
+
+// IconBadgePNG is the app icon with a mark in its top right corner, as a PNG
+// file.
+func IconBadgePNG(size int) ([]byte, error) { return iconPNG(size, true) }
+
+func iconPNG(size int, marked bool) ([]byte, error) {
 	if size < 16 || size > 1024 {
 		return nil, fmt.Errorf("icon size %d is not within 16 and 1024", size)
 	}
@@ -39,15 +46,14 @@ func IconPNG(size int) ([]byte, error) {
 			qx, qy := math.Abs(x-36)-20, math.Abs(y-36)-20
 			edge := math.Hypot(max(qx, 0), max(qy, 0)) + min(max(qx, qy), 0) - 16
 
-			mix := func(from, to uint8) uint8 {
-				return uint8(math.Round(float64(from) + (float64(to)-float64(from))*cover))
+			c := blend(background, mark, cover)
+			if marked { // a disc of radius 13 inside a ring of the background
+				r := math.Hypot(x-54, y-18)
+				c = blend(c, background, clamp(0.5+(16-r)*u))
+				c = blend(c, badge, clamp(0.5+(13-r)*u))
 			}
-			img.SetNRGBA(px, py, color.NRGBA{
-				R: mix(background.R, mark.R),
-				G: mix(background.G, mark.G),
-				B: mix(background.B, mark.B),
-				A: uint8(math.Round(255 * clamp(0.5-edge*u))),
-			})
+			c.A = uint8(math.Round(255 * clamp(0.5-edge*u)))
+			img.SetNRGBA(px, py, c)
 		}
 	}
 	var out bytes.Buffer
@@ -55,6 +61,12 @@ func IconPNG(size int) ([]byte, error) {
 		return nil, err
 	}
 	return out.Bytes(), nil
+}
+
+// blend is the colour the share cover of the way from one colour to another.
+func blend(from, to color.NRGBA, cover float64) color.NRGBA {
+	mix := func(a, b uint8) uint8 { return uint8(math.Round(float64(a) + (float64(b)-float64(a))*cover)) }
+	return color.NRGBA{R: mix(from.R, to.R), G: mix(from.G, to.G), B: mix(from.B, to.B), A: from.A}
 }
 
 // segmentDistance is how far (x, y) is from the segment x1, y1, x2, y2.

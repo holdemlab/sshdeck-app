@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/holdemlab/sshdeck-core/config"
@@ -54,7 +55,8 @@ type Options struct {
 	OpenURL    func(url string) error // opens url in the system browser; nil: unsupported
 	OnLanguage func(lang string)      // told the resolved language, "en" or "uk"; nil: none
 
-	Update Updater // nil: this build cannot update itself
+	Update   Updater              // nil: this build cannot update itself
+	OnUpdate func(version string) // told the newer version, or "" when there is none, after every finished check; nil: none
 }
 
 // Service is the bound API. Every exported method is callable from the page.
@@ -73,7 +75,10 @@ type Service struct {
 	treeMu sync.Mutex // sessions.yaml and state.yaml
 	keyMu  sync.Mutex // the key store
 
-	updateMu sync.Mutex // one check or installation at a time; taken with no other lock
+	updateMu  sync.Mutex                 // one check or installation at a time; taken with no other lock
+	startOnce sync.Once                  // the check at start
+	starting  sync.RWMutex               // written by the check at start, read by the others; taken before updateMu
+	found     atomic.Pointer[UpdateInfo] // the last successful check; nil before it
 
 	backupMu sync.Mutex // the picked backup; taken before keyMu, treeMu and mu
 	pending  []byte     // encrypted

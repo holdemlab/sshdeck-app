@@ -179,6 +179,7 @@ button:disabled { cursor: default; opacity: .5; }
 
 .sidebar-footer { display: flex; flex-wrap: wrap; gap: 4px; padding: 8px; border-top: 1px solid var(--surface0); }
 .nav-btn {
+  position: relative;
   flex: 1;
   display: inline-flex;
   align-items: center;

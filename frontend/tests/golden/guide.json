@@ -122,7 +122,7 @@
         "on": "linux"
       },
       {
-        "p": "A right click on the icon opens its menu: \"Show\", \"Hide\" and \"Quit\". \"Quit\" ends the app and closes every session.",
+        "p": "A right click on the icon opens its menu: \"Show\", \"Hide\" and \"Quit\". \"Quit\" ends the app and closes every session. When a newer version is known, the icon gets a mark and the menu names the version and has \"Update…\", which asks before it installs.",
         "on": "linux"
       },
       {
@@ -147,6 +147,9 @@
       {
         "p": "On Linux, \"Connection\" also has \"Use ssh-agent\" and the shell for local tabs.",
         "on": "linux"
+      },
+      {
+        "p": "sshdeck looks for a newer version once at start; \"General\" has the switch. \"About\" checks at once: where this copy can replace itself, it installs the update after you confirm; otherwise it opens the release page."
       },
       {
         "h": "In the background",
@@ -285,7 +288,7 @@
         "on": "linux"
       },
       {
-        "p": "Клацання правою кнопкою на значку відкриває меню: «Показати», «Приховати» і «Закрити». «Закрити» завершує застосунок і розриває всі сесії.",
+        "p": "Клацання правою кнопкою на значку відкриває меню: «Показати», «Приховати» і «Закрити». «Закрити» завершує застосунок і розриває всі сесії. Коли відома новіша версія, значок отримує позначку, а в меню з’являються її номер і пункт «Оновити…», який перед встановленням перепитує.",
         "on": "linux"
       },
       {
@@ -310,6 +313,9 @@
       {
         "p": "У Linux розділ «З’єднання» має ще «Використовувати ssh-agent» і вибір оболонки для локальних вкладок.",
         "on": "linux"
+      },
+      {
+        "p": "Під час запуску sshdeck один раз перевіряє, чи є новіша версія; вимикач є в розділі «Загальне». «Про програму» перевіряє негайно: якщо ця копія може оновити себе сама, вона встановлює оновлення після підтвердження, інакше відкриває сторінку випуску."
       },
       {
         "h": "Робота у фоні",

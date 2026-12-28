@@ -15,8 +15,9 @@ func TestDefaultSettings(t *testing.T) {
 	t.Parallel()
 	want := app.Settings{Language: "auto", Theme: "auto", FontSize: 14, Scrollback: 5000, ConnectTimeout: 15,
 		Keepalive: 30, UseAgent: true, RememberPasswords: true, Shell: "auto", WheelZoom: true,
-		Hotkeys:    app.DefaultHotkeys(),
-		Identities: []string{"~/.ssh/id_ed25519", "~/.ssh/id_ecdsa", "~/.ssh/id_rsa"}}
+		CheckUpdates: true,
+		Hotkeys:      app.DefaultHotkeys(),
+		Identities:   []string{"~/.ssh/id_ed25519", "~/.ssh/id_ecdsa", "~/.ssh/id_rsa"}}
 	if got := app.DefaultSettings("linux"); !reflect.DeepEqual(got, want) {
 		t.Errorf("linux = %+v", got)
 	}

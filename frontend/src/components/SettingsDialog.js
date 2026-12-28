@@ -144,38 +144,10 @@ function KnownHosts({ c }) {
     </ul>`;
 }
 
-// Checking for a newer release happens only on a click, installing only after a
-// confirmation.
+// The answer lives with the controller: the check at start and the tray use it
+// too. Installing happens only after a confirmation.
 function Update({ c }) {
-  const [busy, setBusy] = useState(''); // '', 'checking', 'installing' or 'restarting'
-  const [found, setFound] = useState(null); // the answer of the last check
-
-  const check = async () => {
-    setBusy('checking');
-    try {
-      setFound(await c.api.checkUpdate());
-    } catch (err) {
-      setFound(null);
-      c.fail(err);
-    }
-    setBusy('');
-  };
-
-  const install = async () => {
-    const yes = await c.confirm({
-      title: t('update.confirmTitle'),
-      text: t(found.package ? 'update.confirmTextPackage' : 'update.confirmText', found.version), ok: t('update.install'), danger: true,
-    });
-    if (!yes) return;
-    setBusy('installing');
-    try {
-      await c.api.installUpdate();
-      setBusy('restarting'); // the buttons stay disabled: the app is going
-    } catch (err) {
-      setBusy('');
-      c.fail(err);
-    }
-  };
+  const { busy, found } = c.ui.getState().update;
 
   const status = () => {
     if (busy === 'checking') return t('update.checking');
@@ -190,10 +162,10 @@ function Update({ c }) {
   return html`
     <div class="toolbar">
       <${Button} data-testid="about-update-check" busy=${busy === 'checking'} disabled=${busy !== ''}
-        onClick=${check}>${t('update.check')}<//>
+        onClick=${c.checkUpdate}>${t('update.check')}<//>
       ${found?.available && found.inPlace && html`
         <${Button} data-testid="about-update-install" busy=${busy === 'installing'} disabled=${busy !== ''}
-          onClick=${install}>${t('update.install')}<//>`}
+          onClick=${c.installUpdate}>${t('update.install')}<//>`}
       ${found?.available && (!found.inPlace || found.package) && html`
         <${Button} data-testid="about-update-open" disabled=${busy !== ''}
           onClick=${() => c.api.openRelease().catch(c.fail)}>${t('update.open')}<//>`}
@@ -337,6 +309,7 @@ export function SettingsDialog({ c, state, dialog }) {
           ${select('fontFamily', 's-font', t('settings.font'), fontOptions(),
             fonts?.length === 0 ? t('settings.fontNone') : undefined)}
           ${number('scrollback', 's-scrollback', t('settings.scrollback'))}
+          ${state.boot.canUpdate && check('checkUpdates', 's-check-updates', t('settings.checkUpdates'))}
         <//>
         ${platform !== 'android' && html`<${Panel} id="hotkeys" section=${section} busy=${busy}>
           <${Hotkeys} form=${form} set=${set} defaults=${state.boot.defaults} />

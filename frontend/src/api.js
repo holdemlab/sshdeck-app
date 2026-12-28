@@ -2,6 +2,7 @@ import { parseError } from './errors.js';
 
 export const SERVICE = 'github.com/holdemlab/sshdeck-app/internal/app.Service';
 export const EVENT = 'sshdeck:session';
+const UPDATE_EVENT = 'sshdeck:update'; // the tray asks for the known update
 
 const METHODS = [
   'Boot', 'SaveSettings', 'ForgetSecrets', 'SetStatusBar', 'SetSidebar', 'SetFontSize',
@@ -13,11 +14,14 @@ const METHODS = [
   'KnownHosts', 'ForgetHost',
   'ExportBackup', 'OpenBackup', 'UnlockBackup', 'ImportBackup', 'CloseBackup',
   'Fonts', 'OpenProject',
-  'CheckUpdate', 'InstallUpdate', 'OpenRelease',
+  'CheckUpdate', 'AutoCheckUpdate', 'InstallUpdate', 'OpenRelease',
 ];
 
 export function createApi({ call, on }) {
-  const api = { onSession: (cb) => on(EVENT, (ev) => cb(ev.data)) };
+  const api = {
+    onSession: (cb) => on(EVENT, (ev) => cb(ev.data)),
+    onUpdate: (cb) => on(UPDATE_EVENT, () => cb()),
+  };
   for (const method of METHODS) {
     api[method[0].toLowerCase() + method.slice(1)] = async (...args) => {
       try {

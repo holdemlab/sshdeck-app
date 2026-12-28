@@ -44,6 +44,8 @@ export function createController(api, { win = window, doc = document } = {}) {
     tunnels: false,
     forwardTick: 0,
     mods: { ctrl: 'off', alt: 'off' },
+    // busy: '', 'checking', 'installing' or 'restarting'; found: the last answer
+    update: { busy: '', found: null },
     bootError: '',
   });
   const modifiers = createModifiers();
@@ -586,6 +588,61 @@ export function createController(api, { win = window, doc = document } = {}) {
     inTurn(() => api.setSidebar(width, collapsed)).catch(fail);
   }
 
+  // ---- updates ----
+
+  const setUpdate = (change) => ui.dispatch({ update: { ...ui.getState().update, ...change } });
+
+  // A refused update is not E_BUSY's usual case, a session.
+  const updateFailed = (err) => (err.code === 'E_BUSY' ? toast('error', t('update.busy')) : fail(err));
+
+  async function checkUpdate() {
+    setUpdate({ busy: 'checking' });
+    try {
+      setUpdate({ busy: '', found: await api.checkUpdate() });
+    } catch (err) {
+      setUpdate({ busy: '', found: null });
+      updateFailed(err);
+    }
+  }
+
+  async function installUpdate() {
+    const { found } = ui.getState().update;
+    const yes = await confirm({
+      title: t('update.confirmTitle'),
+      text: t(found.package ? 'update.confirmTextPackage' : 'update.confirmText', found.version),
+      ok: t('update.install'), danger: true,
+    });
+    if (!yes) return;
+    setUpdate({ busy: 'installing' });
+    try {
+      await api.installUpdate();
+      setUpdate({ busy: 'restarting' }); // the buttons stay disabled: the app is going
+    } catch (err) {
+      setUpdate({ busy: '' });
+      updateFailed(err);
+    }
+  }
+
+  function openDialog(dialog) {
+    ui.dispatch({ menu: null, help: null });
+    dispatch({ type: 'dialog', dialog });
+  }
+
+  // The tray's item: About, and the same question as its button when the page
+  // knows the version. An open form or question is left alone.
+  function requestUpdate() {
+    const { busy, found } = ui.getState().update;
+    const { boot, dialog } = store.getState();
+    if (!boot) return;
+    const { confirm: asked, help } = ui.getState();
+    if (dialog || asked || help || activeTab()?.prompt) {
+      toast('info', found?.available ? t('update.fromTray', found.version) : t('update.closeWindow'));
+      return;
+    }
+    openDialog({ type: 'settings', section: 'about' });
+    if (found?.available && found.inPlace && !busy) installUpdate();
+  }
+
   async function boot() {
     ui.dispatch({ bootError: '' });
     try {
@@ -597,6 +654,10 @@ export function createController(api, { win = window, doc = document } = {}) {
       let report = first ? await font : null;
       dispatch({ type: 'boot', boot: snapshot });
       appearance();
+      // The check at start: nothing waits for it, and it says nothing.
+      if (first && snapshot.canUpdate) {
+        api.autoCheckUpdate().then((found) => { if (found.available) setUpdate({ found }); }, () => {});
+      }
       for (const warning of snapshot.warnings) toast('error', warning);
       const attached = Promise.all(snapshot.sessions.map((s) => attach(s.id)));
       if (!first) {
@@ -612,6 +673,7 @@ export function createController(api, { win = window, doc = document } = {}) {
 
   function start() {
     api.onSession(onEvent);
+    api.onUpdate(requestUpdate);
     appearance();
     dark.addEventListener('change', appearance);
     coarse.addEventListener('change', () => ui.dispatch({ touch: coarse.matches }));
@@ -629,11 +691,8 @@ export function createController(api, { win = window, doc = document } = {}) {
     api, store, ui, terminals, start, toast, fail, describe, confirm, confirmPublic,
     connect, openEntry, openLocal, activate, disconnect, reconnect, closeTab, answer, cancelPrompt,
     pressKey, saveSettings, setSidebar, boot, toggleTunnels, closeFind,
+    checkUpdate, installUpdate, requestUpdate, openDialog,
     setTree: (tree) => dispatch({ type: 'tree', tree }),
-    openDialog: (dialog) => {
-      ui.dispatch({ menu: null, help: null });
-      dispatch({ type: 'dialog', dialog });
-    },
     closeDialog: () => dispatch({ type: 'dialog', dialog: null }),
     openHelp: (help) => ui.dispatch({ help }),
     closeHelp: () => ui.dispatch({ help: null }),

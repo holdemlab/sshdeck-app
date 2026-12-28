@@ -6,7 +6,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/godbus/dbus/v5"
@@ -29,6 +32,28 @@ func TrayLabels(lang string) (show, hide, quit string) {
 		return "Показати", "Приховати", "Закрити"
 	}
 	return "Show", "Hide", "Quit"
+}
+
+// UpdateEvent is the event that asks the page to offer the known update.
+const UpdateEvent = "sshdeck:update"
+
+// UpdateLabels are the tray texts about version: the notice and the item that
+// updates.
+func UpdateLabels(lang, version string) (notice, install string) {
+	if lang == "uk" {
+		return "Доступна версія v" + version, "Оновити…"
+	}
+	return "Version v" + version + " is available", "Update…"
+}
+
+// TrayItemRegistered reports whether conn owns the name of this process's tray
+// item: the item is on the bus, whether or not a tray host shows it yet.
+func TrayItemRegistered(conn *dbus.Conn) bool {
+	if conn == nil {
+		return false
+	}
+	prefix := fmt.Sprintf("org.kde.StatusNotifierItem-%d-", os.Getpid())
+	return slices.ContainsFunc(conn.Names(), func(name string) bool { return strings.HasPrefix(name, prefix) })
 }
 
 const watcher = "org.kde.StatusNotifierWatcher"

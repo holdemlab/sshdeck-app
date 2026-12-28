@@ -2,7 +2,9 @@
 // the "update" option: installing writes a line into app.opened instead of
 // replacing anything.
 import { readFile } from 'node:fs/promises';
-import { test, expect, id, load, openSettings, settingsSection, calls, confirm } from './fixtures.mjs';
+import path from 'node:path';
+import { test, expect, id, load, openSettings, settingsSection, calls, confirm, addMenu, open, prompt, isPhone } from './fixtures.mjs';
+import { messages } from '../src/i18n.js';
 
 const RELEASES = 'https://github.com/holdemlab/sshdeck-app/releases/latest';
 const EN = {
@@ -23,6 +25,12 @@ const UK = {
   confirmTextPackage: 'sshdeck завантажить v0.2.0 і встановить її системним менеджером пакетів, який запитає пароль '
     + 'адміністратора. Після цього всі сесії й тунелі буде закрито, а sshdeck перезапуститься.',
 };
+const NOTICE = {
+  en: { badge: 'An update is available', tray: 'Version v0.2.0 is available. Open Settings, About to install it.',
+    setting: 'Check for updates when sshdeck starts' },
+  uk: { badge: 'Доступне оновлення', tray: 'Доступна версія v0.2.0. Щоб встановити її, відкрийте «Налаштування», «Про програму».',
+    setting: 'Перевіряти оновлення під час запуску sshdeck' },
+};
 const IDS = ['about-update-check', 'about-update-status', 'about-update-install', 'about-update-open'];
 
 const panel = (page) => id(page, 'settings-panel-about');
@@ -42,6 +50,17 @@ const isCall = (route, method) => route.request().postData()?.includes(`.Service
 const failing = (page, method) => page.route('**/wails/runtime', (route) => (isCall(route, method)
   ? route.fulfill({ status: 500, body: 'update failed' }) : route.fallback()));
 
+const badge = (page) => id(page, 'update-badge');
+const requestUpdate = (page) => page.evaluate(() => window.sshdeckDebug.requestUpdate());
+const toasts = (page) => id(page, 'toast');
+
+// reloaded opens the page again and waits for the answer to its start check.
+async function reloaded(page, app) {
+  const answer = page.waitForResponse((r) => isCall(r, 'AutoCheckUpdate'));
+  await load(page, app.url);
+  await answer;
+}
+
 // held keeps the answers to a method back until the returned function is called.
 async function held(page, method) {
   let release;
@@ -53,26 +72,129 @@ async function held(page, method) {
   return release;
 }
 
-test('a build that cannot update offers nothing', async ({ page }) => {
+test('a build that cannot update offers nothing', async ({ page, app }) => {
+  const made = calls(page);
+  await load(page, app.url);
   expect((await api(page, 'boot', 'en-US')).canUpdate).toBe(false);
   await openSettings(page, 'about');
   await expect(id(page, 'about-version')).toBeVisible();
   for (const testid of IDS) await expect(id(page, testid)).toHaveCount(0);
+  await expect(id(page, 's-check-updates')).toHaveCount(0);
+  await expect(badge(page)).toHaveCount(0);
+  await expect(toasts(page)).toHaveCount(0);
+  expect(count(made, 'AutoCheckUpdate')).toBe(0);
 });
 
 test.describe('a copy that can replace itself', () => {
   test.use({ update: 'self:0.2.0' });
 
-  test('nothing is checked until asked', async ({ page }) => {
+  // Red if the page does not ask at its start, asks twice or says more than the
+  // badge and what About shows.
+  test('a newer version found at start is marked and waits in About', async ({ page, app }) => {
     const made = calls(page);
-    expect((await api(page, 'boot', 'en-US')).canUpdate).toBe(true);
+    await reloaded(page, app);
+    await expect(badge(page)).toHaveCount(1);
+    await expect(badge(page)).toHaveAttribute('role', 'img');
+    await expect(badge(page)).toHaveAttribute('aria-label', NOTICE.en.badge);
+    await expect(id(page, 'btn-settings').getByTestId('update-badge')).toHaveCount(1);
+    await expect(id(page, 'dlg-settings')).toHaveCount(0);
     await openSettings(page, 'about');
-    await expect(id(page, 'about-update-check')).toHaveText(EN.check);
-    await expect(id(page, 'about-update-check')).toHaveAttribute('type', 'button');
-    await expect(id(page, 'about-update-install')).toHaveCount(0);
-    await expect(id(page, 'about-update-open')).toHaveCount(0);
-    await expect(status(page).filter({ hasText: /\S/ })).toHaveCount(0);
+    await expect(status(page)).toHaveText(EN.available);
+    await expect(id(page, 'about-update-install')).toBeEnabled();
+    await expect(toasts(page)).toHaveCount(0);
+    expect(count(made, 'AutoCheckUpdate')).toBe(1);
     expect(count(made, 'CheckUpdate')).toBe(0);
+    expect(count(made, 'InstallUpdate')).toBe(0);
+    expect(await opened(app)).toBe('');
+  });
+
+  test('the page does not wait for the start check, and a failure says nothing', async ({ page, app }) => {
+    const release = await held(page, 'AutoCheckUpdate');
+    await load(page, app.url); // the answer is still held
+    await openSettings(page, 'about');
+    await expect(badge(page)).toHaveCount(0);
+    release();
+    await expect(badge(page)).toHaveCount(1);
+    await expect(status(page)).toHaveText(EN.available);
+
+    await page.unrouteAll({ behavior: 'wait' });
+    await failing(page, 'AutoCheckUpdate');
+    await reloaded(page, app);
+    await openSettings(page, 'about');
+    await expect(badge(page)).toHaveCount(0);
+    await expect(status(page).filter({ hasText: /\S/ })).toHaveCount(0);
+    await expect(toasts(page)).toHaveCount(0);
+  });
+
+  test('uk: the badge, the setting and the tray notice', async ({ page, app }) => {
+    await speak(page, app, 'uk');
+    await expect(badge(page)).toHaveAttribute('aria-label', NOTICE.uk.badge);
+    await openSettings(page, 'general');
+    await expect(id(page, 's-check-updates')).toHaveAccessibleName(NOTICE.uk.setting);
+    await requestUpdate(page);
+    await expect(toasts(page)).toContainText(NOTICE.uk.tray);
+  });
+
+  test('the start check is on by default, and unticking it is saved', async ({ page, app }) => {
+    await openSettings(page, 'general');
+    const box = id(page, 's-check-updates');
+    await expect(box).toHaveAccessibleName(NOTICE.en.setting);
+    await expect(box).toBeChecked();
+    await box.uncheck();
+    await id(page, 'settings-save').click();
+    await expect(id(page, 'dlg-settings')).toHaveCount(0);
+    await expect.poll(() => readFile(path.join(app.data, 'settings.yaml'), 'utf8')).toContain('check_updates: false');
+    await openSettings(page, 'general');
+    await expect(box).not.toBeChecked();
+  });
+
+  test('the tray item opens About and asks before it installs', async ({ page, app }) => {
+    await expect(badge(page)).toHaveCount(1);
+    const made = calls(page);
+    const dialog = id(page, 'dlg-confirm');
+    await requestUpdate(page);
+    await expect(id(page, 'dlg-settings')).toHaveAttribute('data-section', 'about');
+    await expect(dialog).toContainText(EN.confirmText);
+    await requestUpdate(page); // a confirmation is open: only a notice
+    await expect(toasts(page)).toContainText(NOTICE.en.tray);
+    await expect(dialog).toHaveCount(1);
+    await id(page, 'confirm-cancel').click();
+    await expect(dialog).toHaveCount(0);
+    await expect(status(page)).toHaveText(EN.available);
+    expect(count(made, 'InstallUpdate')).toBe(0);
+    expect(await opened(app)).toBe('');
+
+    await page.keyboard.press('Escape');
+    await expect(id(page, 'dlg-settings')).toHaveCount(0);
+    await requestUpdate(page);
+    await confirm(page);
+    await expect(status(page)).toHaveText(EN.restarting);
+    await expect.poll(() => opened(app)).toBe('update 0.2.0\n');
+    expect(count(made, 'InstallUpdate')).toBe(1);
+  });
+
+  test('the tray item leaves an open form or question alone', async ({ page, app }) => {
+    await expect(badge(page)).toHaveCount(1);
+    const made = calls(page);
+    await addMenu(page, 'menu-add-session');
+    const form = id(page, 'dlg-session');
+    await form.locator('input').first().fill('unsaved');
+    await requestUpdate(page);
+    await expect(toasts(page)).toContainText(NOTICE.en.tray);
+    await expect(form.locator('input').first()).toHaveValue('unsaved');
+    await expect(id(page, 'dlg-settings')).toHaveCount(0);
+    await expect(id(page, 'dlg-confirm')).toHaveCount(0);
+
+    await load(page, app.url);
+    await expect(badge(page)).toHaveCount(1);
+    await open(page, 'lab/echo');
+    await expect(prompt(page)).toBeVisible();
+    await requestUpdate(page);
+    await expect(toasts(page)).toContainText(NOTICE.en.tray);
+    await expect(prompt(page)).toBeVisible();
+    await expect(id(page, 'dlg-settings')).toHaveCount(0);
+    expect(count(made, 'InstallUpdate')).toBe(0);
+    await id(page, 'prompt-cancel').click();
   });
 
   test('checking is busy, then offers the version', async ({ page }) => {
@@ -158,13 +280,79 @@ test.describe('a copy that can replace itself', () => {
     await expect(id(page, 'about-update-check')).toBeEnabled();
     await expect(status(page).filter({ hasText: /\S/ })).toHaveCount(0);
     await expect(id(page, 'about-update-install')).toHaveCount(0);
+    await expect(badge(page)).toHaveCount(0); // what was known is cleared
     await expect(id(page, 'dlg-settings')).toHaveAttribute('data-section', 'about');
   });
+
+  test('the tray item opens About without a question once a check has failed', async ({ page }) => {
+    await expect(badge(page)).toHaveCount(1);
+    await failing(page, 'CheckUpdate');
+    await openSettings(page, 'about');
+    await check(page);
+    await expect(badge(page)).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(id(page, 'dlg-settings')).toHaveCount(0);
+    const made = calls(page);
+    await requestUpdate(page);
+    await expect(id(page, 'dlg-settings')).toHaveAttribute('data-section', 'about');
+    await expect(id(page, 'about-update-check')).toBeEnabled();
+    await expect(id(page, 'dlg-confirm')).toHaveCount(0);
+    expect(count(made, 'InstallUpdate')).toBe(0);
+
+    await page.keyboard.press('Escape');
+    await expect(id(page, 'dlg-settings')).toHaveCount(0);
+    await addMenu(page, 'menu-add-session');
+    const before = await toasts(page).count(); // the failed check's own
+    await requestUpdate(page);
+    await expect(toasts(page)).toHaveCount(before + 1);
+    await expect(id(page, 'dlg-session')).toBeVisible();
+    await expect(id(page, 'dlg-settings')).toHaveCount(0);
+  });
+
+  // Red if the dot is lost with the list collapsed, or shows twice.
+  test('a collapsed list keeps the dot, on the button that brings it back', async ({ page }, testInfo) => {
+    test.skip(isPhone(testInfo), 'a phone does not collapse the list');
+    const toggle = id(page, 'btn-sidebar-toggle');
+    await expect(badge(page)).toHaveCount(1);
+    await expect(toggle).not.toHaveAccessibleName(new RegExp(NOTICE.en.badge));
+    await toggle.click();
+    await expect(id(page, 'btn-settings')).toHaveCount(0);
+    await expect(badge(page)).toHaveCount(1);
+    await expect(toggle.getByTestId('update-badge')).toBeVisible();
+    for (const text of [messages.en['sidebar.expand'], NOTICE.en.badge]) {
+      await expect(toggle).toHaveAccessibleName(new RegExp(text));
+    }
+    await toggle.click();
+    await expect(id(page, 'btn-settings').getByTestId('update-badge')).toHaveCount(1);
+    await expect(badge(page)).toHaveCount(1);
+  });
+
+  // Red if a refused update is told as a session still being connected.
+  for (const [lang, own, session] of [['en', /update/i, /session/i], ['uk', /оновл/i, /сесі/i]]) {
+    test(`${lang}: a running update operation has a text of its own`, async ({ page, app }) => {
+      if (lang === 'uk') await speak(page, app, lang);
+      await page.route('**/wails/runtime', (route) => (isCall(route, 'CheckUpdate') || isCall(route, 'InstallUpdate')
+        ? route.fulfill({ status: 500, body: '[E_BUSY] an update operation is already running' }) : route.fallback()));
+      await openSettings(page, 'about');
+      for (const [n, button] of ['about-update-check', 'about-update-install'].entries()) {
+        if (n === 1) {
+          await load(page, app.url); // the start check brings the offer back
+          await openSettings(page, 'about');
+        }
+        await id(page, button).click();
+        if (n === 1) await confirm(page);
+        await expect(toasts(page)).toHaveText(own);
+        await expect(toasts(page)).not.toHaveText(session);
+      }
+    });
+  }
 
   test('checking saves nothing and is no unsaved change', async ({ page }) => {
     await openSettings(page, 'about');
     const made = calls(page);
     await check(page);
+    await expect.poll(() => count(made, 'CheckUpdate')).toBe(1);
+    await expect(id(page, 'about-update-check')).toBeEnabled();
     await expect(status(page)).toHaveText(EN.available);
     await id(page, 'about-update-check').press('Enter');
     await expect.poll(() => count(made, 'CheckUpdate')).toBe(2);
@@ -191,6 +379,18 @@ test.describe('a copy that can replace itself', () => {
 
 test.describe('a copy that cannot update itself', () => {
   test.use({ update: 'manual:0.2.0' });
+
+  test('is marked at start, and the tray item only shows About', async ({ page }) => {
+    await expect(badge(page)).toHaveCount(1);
+    const made = calls(page);
+    await requestUpdate(page);
+    await expect(id(page, 'dlg-settings')).toHaveAttribute('data-section', 'about');
+    await expect(status(page)).toContainText(EN.manual);
+    await expect(id(page, 'about-update-open')).toBeEnabled();
+    await expect(id(page, 'dlg-confirm')).toHaveCount(0);
+    expect(count(made, 'InstallUpdate')).toBe(0);
+    expect(count(made, 'OpenRelease')).toBe(0);
+  });
 
   test('says so and opens the release page', async ({ page, app }) => {
     await openSettings(page, 'about');
@@ -312,6 +512,21 @@ test.describe('a package manager that fails', () => {
 test.describe('the latest version', () => {
   test.use({ update: 'self:' });
 
+  test('the start check marks nothing, and the tray event only shows About', async ({ page, app }) => {
+    const made = calls(page);
+    await reloaded(page, app);
+    await expect(badge(page)).toHaveCount(0);
+    await requestUpdate(page);
+    await expect(id(page, 'dlg-settings')).toHaveAttribute('data-section', 'about');
+    await expect(id(page, 'dlg-confirm')).toHaveCount(0);
+    await expect(id(page, 'about-update-check')).toBeEnabled();
+    await expect(status(page).filter({ hasText: /\S/ })).toHaveCount(0);
+    await expect(id(page, 'about-update-install')).toHaveCount(0);
+    await expect(toasts(page)).toHaveCount(0);
+    expect(count(made, 'AutoCheckUpdate')).toBe(1);
+    expect(count(made, 'CheckUpdate')).toBe(0);
+  });
+
   for (const [lang, text] of [['en', EN.latest], ['uk', UK.latest]]) {
     test(`${lang}: says so and offers nothing`, async ({ page, app }) => {
       await speak(page, app, lang);
@@ -322,4 +537,25 @@ test.describe('the latest version', () => {
       await expect(id(page, 'about-update-open')).toHaveCount(0);
     });
   }
+});
+
+test.describe('the start check turned off', () => {
+  test.use({ update: 'self:0.2.0', settings: 'check_updates: false\n' });
+
+  test('marks nothing until a manual check', async ({ page, app }) => {
+    await reloaded(page, app);
+    await expect(badge(page)).toHaveCount(0);
+    await openSettings(page, 'general');
+    await expect(id(page, 's-check-updates')).not.toBeChecked();
+    await settingsSection(page, 'about');
+    await expect(status(page).filter({ hasText: /\S/ })).toHaveCount(0);
+    await check(page);
+    await expect(status(page)).toHaveText(EN.available);
+    await expect(badge(page)).toHaveCount(1);
+    // the answer outlives the dialog
+    await page.keyboard.press('Escape');
+    await expect(id(page, 'dlg-settings')).toHaveCount(0);
+    await openSettings(page, 'about');
+    await expect(status(page)).toHaveText(EN.available);
+  });
 });

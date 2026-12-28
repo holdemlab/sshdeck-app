@@ -85,7 +85,7 @@ async function startApp(home, extra) {
 // One sshdeck process in its own temporary directory. pickDir is what the
 // file picker reads (the first file by name), saveDir is where a save dialog
 // writes; with save 'offer' there is no dialog, as on Android.
-async function makeApp(seed, save, testInfo, fonts = '', update = '') {
+async function makeApp(seed, save, testInfo, fonts = '', update = '', settings = '') {
   const tmp = await mkdtemp(path.join(os.tmpdir(), 'sshdeck-ui-'));
   const home = path.join(tmp, 'home');
   const data = path.join(home, '.config', 'sshdeck-app');
@@ -111,6 +111,7 @@ async function makeApp(seed, save, testInfo, fonts = '', update = '') {
     await mkdir(path.dirname(source), { recursive: true });
     await writeFile(source, sourceText);
   }
+  if (settings) await writeFile(path.join(data, 'settings.yaml'), settings, { mode: 0o600 });
   const env = {
     SSHDECK_APP_PICK_DIR: pickDir, SSHDECK_APP_SAVE_DIR: saveDir, SSHDECK_APP_OPEN_LOG: opened, ...(save === 'offer' ? { SSHDECK_APP_SAVE: 'offer' } : {}),
     ...(fonts ? { SSHDECK_APP_FONTS: fonts } : {}),
@@ -158,8 +159,10 @@ export const test = base.extend({
   // fails), an empty version meaning up to date; '' is a build that cannot
   // update itself.
   update: ['', { option: true }],
-  app: async ({ seed, save, fonts, update }, use, testInfo) => {
-    const app = await makeApp(seed, save, testInfo, fonts, update);
+  // settings: the text of a settings.yaml that is there before the app starts
+  settings: ['', { option: true }],
+  app: async ({ seed, save, fonts, update, settings }, use, testInfo) => {
+    const app = await makeApp(seed, save, testInfo, fonts, update, settings);
     await use(app);
     await app.stop();
   },

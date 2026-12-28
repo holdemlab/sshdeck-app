@@ -35,6 +35,8 @@ export function Sidebar({ c, state, ui }) {
   const [dragged, setDragged] = useState(null); // the width under the pointer
   const width = dragged ?? sidebarWidth(settings?.sidebarWidth, ui.width);
   const toggleLabel = t(collapsed ? 'sidebar.expand' : 'sidebar.collapse');
+  const newer = ui.update.found?.available;
+  const dot = newer && html`<span class="badge" data-testid="update-badge" role="img" aria-label=${t('update.badge')}></span>`;
   return html`
     ${phone && state.drawer && html`<div class="scrim" onClick=${() => c.store.dispatch({ type: 'drawer', open: false })}></div>`}
     <aside class=${`sidebar ${state.drawer ? 'open' : ''} ${collapsed ? 'collapsed' : ''}`} data-testid="sidebar" inert=${hidden}
@@ -53,10 +55,11 @@ export function Sidebar({ c, state, ui }) {
           onClick=${(e) => openMenu(c, e.currentTarget, items)}>
           <${Icon} name="plus" />
         </button>`}
-        ${!phone && html`<button type="button" class="icon-btn" data-testid="btn-sidebar-toggle" aria-label=${toggleLabel} title=${toggleLabel}
+        ${!phone && html`<button type="button" class="icon-btn" data-testid="btn-sidebar-toggle" aria-label=${collapsed && newer ? `${toggleLabel}. ${t('update.badge')}` : toggleLabel} title=${toggleLabel}
           aria-expanded=${String(!collapsed)} disabled=${!settings}
           onClick=${() => c.setSidebar(settings.sidebarWidth, !collapsed)}>
           <${Icon} name="sidebar" />
+          ${collapsed && dot}
         </button>`}
       </header>
       ${!collapsed && html`
@@ -73,6 +76,7 @@ export function Sidebar({ c, state, ui }) {
           </button>
           <button type="button" class="nav-btn" data-testid="btn-settings" disabled=${!state.boot} onClick=${() => c.openDialog({ type: 'settings' })}>
             <${Icon} name="settings" /><span>${t('nav.settings')}</span>
+            ${dot}
           </button>
         </footer>
       `}
