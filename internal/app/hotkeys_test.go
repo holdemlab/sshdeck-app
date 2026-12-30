@@ -186,6 +186,7 @@ func TestBadHotkeysCostOnlyHotkeys(t *testing.T) {
 	} {
 		want := app.DefaultSettings("linux")
 		want.FontSize, want.Theme, want.RememberPasswords, want.WheelZoom = 20, "latte", false, false
+		want.TerminalScheme = "sshdeck-latte" // the file has none of its own
 		want.Hotkeys = c.want
 
 		yaml := "font_size: 20\ntheme: latte\nremember_passwords: false\nwheel_zoom: false\nhotkeys:\n"

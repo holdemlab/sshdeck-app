@@ -16,6 +16,8 @@ func TestDefaultSettings(t *testing.T) {
 	want := app.Settings{Language: "auto", Theme: "auto", FontSize: 14, Scrollback: 5000, ConnectTimeout: 15,
 		Keepalive: 30, UseAgent: true, RememberPasswords: true, Shell: "auto", WheelZoom: true,
 		CheckUpdates: true, ProgramClipboard: true,
+		TerminalScheme: "auto", RecentSchemes: []string{},
+		CustomThemes: []app.AppTheme{}, CustomSchemes: []app.TermScheme{},
 		Hotkeys:    app.DefaultHotkeys(),
 		Identities: []string{"~/.ssh/id_ed25519", "~/.ssh/id_ecdsa", "~/.ssh/id_rsa"}}
 	if got := app.DefaultSettings("linux"); !reflect.DeepEqual(got, want) {
@@ -152,7 +154,8 @@ func TestSettingsFileOverridesDefaults(t *testing.T) {
 
 func TestBrokenSettingsFileIsKept(t *testing.T) {
 	t.Parallel()
-	for name, content := range map[string]string{"unparsable": "font_size: [", "invalid": "font_size: 99\n", "invalid font": "font_family: 'a;} body{'\n", "invalid sidebar": "sidebar_width: 1\n"} {
+	for name, content := range map[string]string{"unparsable": "font_size: [", "invalid": "font_size: 99\n", "invalid font": "font_family: 'a;} body{'\n", "invalid sidebar": "sidebar_width: 1\n",
+		"invalid theme": "theme: plaid\n", "themes of a wrong type": "custom_themes: 5\n"} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()

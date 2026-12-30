@@ -711,11 +711,15 @@ func (s *Service) parseBackup(plain []byte) (*unlocked, error) {
 	if u.payload.Format != backupFormat {
 		return nil, bad("format %d is not supported", u.payload.Format)
 	}
-	u.settings.Hotkeys = nil // the file's own, not merged into the defaults
+	u.settings.Hotkeys = nil       // the file's own, not merged into the defaults
+	u.settings.TerminalScheme = "" // likewise: an older file has none
 	if err := json.Unmarshal(u.payload.Settings, &u.settings); err != nil {
 		return nil, bad("settings: %v", err)
 	}
 	u.settings.Hotkeys, _ = readHotkeys(u.settings.Hotkeys)
+	if u.settings.TerminalScheme == "" {
+		u.settings.TerminalScheme = legacyScheme(u.settings.Theme)
+	}
 	var err error
 	if u.settings, err = u.settings.validated(); err != nil {
 		return nil, bad("settings: %v", err)
