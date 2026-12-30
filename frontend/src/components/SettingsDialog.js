@@ -5,6 +5,7 @@ import { BUNDLED_FONTS } from '../theme.js';
 import { pushRecent } from '../schemes.js';
 import { Appearance } from './Appearance.js';
 import { SchemeEditor } from './SchemeEditor.js';
+import { ThemeEditor } from './ThemeEditor.js';
 import { html } from './html.js';
 import { Icon } from './Icon.js';
 import { Button, Field, Modal, plain } from './Modal.js';
@@ -18,6 +19,7 @@ const SECTIONS = [['general', 'settings.general', 'settings'], ['appearance', 's
 const FIELDS = {
   language: ['general', 's-language'],
   theme: ['appearance', 's-theme'],
+  customThemes: ['appearance', 'theme-customize'],
   fontSize: ['appearance', 's-font-size'],
   fontFamily: ['appearance', 's-font'],
   scrollback: ['general', 's-scrollback'],
@@ -213,7 +215,7 @@ export function SettingsDialog({ c, state, dialog }) {
   seen.current ||= section === 'appearance';
   const [fonts, setFonts] = useState(null);
   const [failure, setFailure] = useState('');
-  const [editor, setEditor] = useState(null); // { scheme, isNew }
+  const [editor, setEditor] = useState(null); // { scheme or theme, isNew }
   const [refused, setRefused] = useState(null); // { field } of the last save
   const [busy, setBusy] = useState(false);
   // a save waits for its font, and the dialog may be closed meanwhile
@@ -253,13 +255,27 @@ export function SettingsDialog({ c, state, dialog }) {
       <span>${label}</span>
     </label>`;
 
-  // what the editor gives back goes into the form, and is selected
-  const keepScheme = (entry) => {
-    const list = form.customSchemes;
-    set('customSchemes', list.some((s) => s.id === entry.id)
-      ? list.map((s) => (s.id === entry.id ? entry : s)) : [...list, entry]);
-    set('terminalScheme', entry.id);
+  // what an editor gives back goes into the form, and is selected
+  const keep = (field, chosen) => (entry) => {
+    const list = form[field];
+    set(field, list.some((x) => x.id === entry.id)
+      ? list.map((x) => (x.id === entry.id ? entry : x)) : [...list, entry]);
+    set(chosen, entry.id);
     setEditor(null);
+  };
+
+  // While the file picker is out the settings wait, as for a save: its answer
+  // is for the form as it was. One that comes after they were left is dropped.
+  const picking = async (pick, use) => {
+    setBusy(true);
+    try {
+      const file = await pick();
+      if (open.current) use(file);
+    } catch (err) {
+      if (open.current && err.code !== 'E_CANCELED') c.fail(err);
+    } finally {
+      setBusy(false);
+    }
   };
 
   const fontOptions = () => {
@@ -336,7 +352,7 @@ export function SettingsDialog({ c, state, dialog }) {
         <${Panel} id="appearance" section=${section} busy=${busy}>
           <${Appearance} c=${c} state=${state} form=${form} set=${set} marks=${marks} select=${select} number=${number}
             fontOptions=${fontOptions()} fontHint=${fonts?.length === 0 ? t('settings.fontNone') : undefined}
-            shown=${seen.current} openEditor=${setEditor} />
+            shown=${seen.current} openEditor=${setEditor} picking=${picking} />
         <//>
         ${platform !== 'android' && html`<${Panel} id="hotkeys" section=${section} busy=${busy}>
           <${Hotkeys} form=${form} set=${set} defaults=${state.boot.defaults} />
@@ -365,6 +381,8 @@ export function SettingsDialog({ c, state, dialog }) {
         <${Panel} id="about" section=${section} busy=${busy}><${About} c=${c} boot=${state.boot} /><//>
       </div>
     <//>
-    ${editor && html`<${SchemeEditor} c=${c} ...${editor} form=${form} onKeep=${keepScheme}
-      onClose=${() => setEditor(null)} />`}`;
+    ${editor?.scheme && html`<${SchemeEditor} c=${c} ...${editor} form=${form}
+      onKeep=${keep('customSchemes', 'terminalScheme')} onClose=${() => setEditor(null)} />`}
+    ${editor?.theme && html`<${ThemeEditor} c=${c} ...${editor} form=${form}
+      onKeep=${keep('customThemes', 'theme')} onClose=${() => setEditor(null)} />`}`;
 }

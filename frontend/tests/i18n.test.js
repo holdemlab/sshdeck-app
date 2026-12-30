@@ -168,3 +168,26 @@ test('resolveLanguage follows the Go rule', () => {
     assert.equal(resolveLanguage(setting, locale), want, `${setting} ${locale}`);
   }
 });
+
+test('the strings of the app themes', () => {
+  for (const [key, en, uk] of [
+    ['theme.customize', 'Customise the theme', 'Налаштувати тему'],
+    ['theme.reset', 'Reset to {0}', 'Скинути до {0}'],
+    ['theme.base', 'Based on {0}', 'На основі {0}'],
+    ['theme.deleteTitle', 'Delete the theme?', 'Видалити тему?'],
+    ['theme.deleteText', 'The theme “{0}” will be removed when you save the settings.',
+      'Тему «{0}» буде видалено після збереження налаштувань.'],
+    ['theme.t.bgPrimary', 'Window background', 'Основне тло вікна'],
+    ['theme.t.bgSecondary', 'Sidebar and tab background', 'Тло бічної панелі та вкладок'],
+    ['theme.t.surface', 'Fields and cards', 'Тло полів і карток'],
+    ['theme.t.textPrimary', 'Text', 'Основний текст'],
+    ['theme.t.textMuted', 'Secondary text', 'Вторинний текст'],
+    ['theme.t.accent', 'Accent', 'Акцентний колір'],
+    ['theme.t.border', 'Borders and dividers', 'Рамки та розділювачі'],
+    ['theme.t.success', 'Success', 'Успіх'],
+    ['theme.t.warning', 'Warning', 'Попередження'],
+    ['theme.t.error', 'Error', 'Помилка'],
+  ]) {
+    assert.deepEqual([messages.en[key], messages.uk[key]], [en, uk], key);
+  }
+});

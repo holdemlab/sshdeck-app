@@ -32,12 +32,14 @@ export function createController(api, { win = window, doc = document } = {}) {
   const dark = win.matchMedia('(prefers-color-scheme: dark)');
   const coarse = win.matchMedia('(pointer: coarse)');
   const layoutOf = () => (win.innerWidth < PHONE_WIDTH ? 'phone' : 'desktop');
+  const system = resolveTheme('auto', dark.matches); // before the settings are known
   // What only the views care about.
   const ui = createStore((s, change) => ({ ...s, ...change }), {
     layout: layoutOf(),
     width: win.innerWidth,
     touch: coarse.matches,
-    flavour: resolveTheme('auto', dark.matches),
+    theme: system.id,
+    palette: system.palette,
     scheme: resolveScheme(AUTO, { prefersDark: dark.matches }),
     lang: String(navigator.language).toLowerCase().startsWith('uk') ? 'uk' : 'en',
     connecting: {}, // configId → true while a connect call runs
@@ -622,20 +624,20 @@ export function createController(api, { win = window, doc = document } = {}) {
   function appearance() {
     const settings = store.getState().boot?.settings;
     const lang = store.getState().boot?.language ?? ui.getState().lang;
-    const flavour = resolveTheme(settings?.theme ?? 'auto', dark.matches);
+    const theme = resolveTheme(settings?.theme ?? 'auto', dark.matches, settings?.customThemes);
     const scheme = resolveScheme(settings?.terminalScheme ?? AUTO,
       { custom: settings?.customSchemes, builtin, prefersDark: dark.matches });
     setLanguage(lang);
     doc.documentElement.lang = lang;
-    doc.documentElement.style.colorScheme = flavour === 'latte' ? 'light' : 'dark';
-    for (const [name, value] of Object.entries(cssVars(flavour))) doc.documentElement.style.setProperty(name, value);
+    doc.documentElement.style.colorScheme = theme.dark ? 'dark' : 'light';
+    for (const [name, value] of Object.entries(cssVars(theme.palette))) doc.documentElement.style.setProperty(name, value);
     if (settings) terminals.configure({
       fontSize: settings.fontSize, fontFamily: terminalFont, scrollback: settings.scrollback,
       theme: xtermTheme(scheme.colors),
     });
     // the status bar of a phone needs dark icons on the light theme
-    if (store.getState().boot) api.setStatusBar(flavour === 'latte').catch(() => {});
-    ui.dispatch({ flavour, lang, scheme });
+    if (store.getState().boot) api.setStatusBar(!theme.dark).catch(() => {});
+    ui.dispatch({ theme: theme.id, palette: theme.palette, lang, scheme });
   }
 
   // useScheme has a scheme of the collection ready before a terminal takes it,

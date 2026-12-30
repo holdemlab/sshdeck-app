@@ -26,17 +26,25 @@ export function ColorField({ id, label, value, typed, onText }) {
   <//>`;
 }
 
-export function SchemeEditor({ c, scheme, isNew, form, onKeep, onClose }) {
-  const [draft, setDraft] = useState(scheme);
+// useLookDraft is the draft of an editor: a theme or a scheme of the user, with
+// its name and its colours (entry[part]).
+export function useLookDraft({ c, entry, part, keys, prefix, list, max, onKeep }) {
+  const [draft, setDraft] = useState(entry);
   const [typed, setTyped] = useState({}); // key → a text that is not a colour
   const [nameError, setNameError] = useState('');
-  const unlisten = useRef(() => {});
-  useEffect(() => () => unlisten.current(), []);
 
+  const setName = (name) => {
+    setNameError('');
+    setDraft((d) => ({ ...d, name }));
+  };
   const setColor = (key) => (text) => {
     const ok = HEX.test(text);
     setTyped((all) => ({ ...all, [key]: ok ? undefined : text }));
-    if (ok) setDraft((d) => ({ ...d, colors: { ...d.colors, [key]: text.toLowerCase() } }));
+    if (ok) setDraft((d) => ({ ...d, [part]: { ...d[part], [key]: text.toLowerCase() } }));
+  };
+  const setColors = (colors) => {
+    setTyped({});
+    setDraft((d) => ({ ...d, [part]: colors }));
   };
 
   // finished answers the draft as the settings take it, or shows what is wrong.
@@ -44,24 +52,52 @@ export function SchemeEditor({ c, scheme, isNew, form, onKeep, onClose }) {
     const name = draft.name.trim();
     const bad = name === '' || [...name].length > 40 || /\p{Cc}/u.test(name);
     setNameError(bad ? t('look.badName') : '');
-    const first = bad ? 'name' : COLOR_KEYS.find((key) => typed[key] !== undefined);
+    const first = bad ? 'name' : keys.find((key) => typed[key] !== undefined);
     if (!first) return { ...draft, name };
-    document.getElementById(`se-${first}`).focus();
+    document.getElementById(`${prefix}-${first}`).focus();
     return null;
   };
 
   const done = () => {
-    const entry = finished();
-    if (entry) onKeep(entry);
+    const made = finished();
+    if (made) onKeep(made);
   };
 
   const copy = () => {
-    const entry = finished();
-    if (!entry) return;
-    const list = form.customSchemes;
-    if (list.length >= MAX_SCHEMES) c.toast('info', t('look.limit', MAX_SCHEMES));
-    else onKeep({ ...entry, id: nextId(list), name: copyName(entry.name, list.map((s) => s.name), t('look.copy')) });
+    const made = finished();
+    if (!made) return;
+    if (list.length >= max) c.toast('info', t('look.limit', max));
+    else onKeep({ ...made, id: nextId(list), name: copyName(made.name, list.map((x) => x.name), t('look.copy')) });
   };
+
+  const field = (key, label) => html`
+    <${ColorField} key=${key} id=${`${prefix}-${key}`} label=${label} value=${draft[part][key]} typed=${typed[key]}
+      onText=${setColor(key)} />`;
+
+  return { draft, setDraft, setName, setColors, nameError, finished, done, copy, field };
+}
+
+export function NameField({ prefix, value, error, onInput }) {
+  const id = `${prefix}-name`;
+  return html`<${Field} id=${id} label=${t('look.name')} error=${error}>
+    <input id=${id} data-testid=${id} ...${plain} maxlength="40" value=${value} ...${invalid(id, error)}
+      onInput=${(e) => onInput(e.currentTarget.value)} />
+  <//>`;
+}
+
+// The footer of an editor; only an entry that exists can be saved as a copy.
+export const lookFooter = ({ prefix, isNew, onClose, onCopy, extra }) => html`
+  <${Button} data-testid=${`${prefix}-cancel`} onClick=${onClose}>${t('common.cancel')}<//>
+  ${extra}
+  ${!isNew && html`<${Button} data-testid=${`${prefix}-copy`} onClick=${onCopy}>${t('look.saveCopy')}<//>`}
+  <${Button} type="submit" kind="primary" data-testid=${`${prefix}-done`}>${t('look.done')}<//>`;
+
+export function SchemeEditor({ c, scheme, isNew, form, onKeep, onClose }) {
+  const { draft, setDraft, setName, nameError, finished, done, copy, field } = useLookDraft({
+    c, entry: scheme, part: 'colors', keys: COLOR_KEYS, prefix: 'se', list: form.customSchemes, max: MAX_SCHEMES, onKeep,
+  });
+  const unlisten = useRef(() => {});
+  useEffect(() => () => unlisten.current(), []);
 
   const exportFile = async () => {
     const entry = finished();
@@ -84,9 +120,6 @@ export function SchemeEditor({ c, scheme, isNew, form, onKeep, onClose }) {
     }
   };
 
-  const field = (key, label) => html`
-    <${ColorField} key=${key} id=${`se-${key}`} label=${label} value=${draft.colors[key]} typed=${typed[key]}
-      onText=${setColor(key)} />`;
   const group = (title, from) => html`
     <div class="scheme-group">
       <h4>${title}</h4>
@@ -96,22 +129,14 @@ export function SchemeEditor({ c, scheme, isNew, form, onKeep, onClose }) {
   return html`
     <${Modal} testid="dlg-scheme-editor" form className="scheme-editor" title=${t('scheme.editorTitle')}
       onClose=${onClose} onSubmit=${done}
-      footer=${html`
-        <${Button} data-testid="se-cancel" onClick=${onClose}>${t('common.cancel')}<//>
-        <${Button} data-testid="se-export" onClick=${exportFile}>${t('scheme.export')}<//>
-        ${!isNew && html`<${Button} data-testid="se-copy" onClick=${copy}>${t('look.saveCopy')}<//>`}
-        <${Button} type="submit" kind="primary" data-testid="se-done">${t('look.done')}<//>`}>
+      footer=${lookFooter({
+        prefix: 'se', isNew, onClose, onCopy: copy,
+        extra: html`<${Button} data-testid="se-export" onClick=${exportFile}>${t('scheme.export')}<//>`,
+      })}>
       <div class="scheme-editor-layout">
         <div class="scheme-fields">
           <div class="scheme-pair">
-            <${Field} id="se-name" label=${t('look.name')} error=${nameError}>
-              <input id="se-name" data-testid="se-name" ...${plain} maxlength="40" value=${draft.name}
-                ...${invalid('se-name', nameError)} onInput=${(e) => {
-                  const { value } = e.currentTarget;
-                  setNameError('');
-                  setDraft((d) => ({ ...d, name: value }));
-                }} />
-            <//>
+            <${NameField} prefix="se" value=${draft.name} error=${nameError} onInput=${setName} />
             <${Field} id="se-category" label=${t('scheme.category')}>
               <select id="se-category" data-testid="se-category" value=${draft.category} onChange=${(e) => {
                 const { value } = e.currentTarget;

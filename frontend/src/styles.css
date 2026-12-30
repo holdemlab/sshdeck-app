@@ -460,7 +460,11 @@ input[type=radio] { flex: none; width: 16px; height: 16px; margin: 0; accent-col
 .settings .modal-body > .settings-layout { flex: 1; min-height: 0; }
 .modal.settings .modal-header { padding-block: 8px; border-bottom: 1px solid var(--surface0); }
 .modal.settings input:not([type=checkbox]), .modal.settings select,
-.modal.scheme-editor input, .modal.scheme-editor select { background: var(--base); }
+.modal.scheme-editor input, .modal.scheme-editor select,
+.modal.theme-editor input { background: var(--base); }
+/* drawn in the colours of its draft, the text included */
+.modal.theme-editor { color: var(--text); }
+.theme-editor .modal-body > .btn { align-self: flex-start; }
 .settings .host { background: var(--mantle); }
 .settings-layout { display: grid; grid-template-columns: 200px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
 .settings-nav {
@@ -518,6 +522,8 @@ input[type=radio] { flex: none; width: 16px; height: 16px; margin: 0; accent-col
 .scheme-search .icon { position: absolute; left: 9px; top: 50%; transform: translateY(-50%); pointer-events: none; }
 .modal.settings .scheme-search input { width: 100%; padding-left: 32px; color: var(--text); }
 .scheme-panel { display: grid; grid-template-columns: 200px minmax(0, 1fr); overflow: hidden; border: 1px solid var(--surface1); border-radius: var(--radius); }
+/* the ring inside: the frame of the panel would cut it */
+.scheme-list:focus-visible { outline-offset: -2px; }
 /* as high as the preview, and scrolling by itself */
 .scheme-list { position: relative; height: 0; min-height: 100%; overflow-y: auto; overscroll-behavior: contain; padding: 4px; border-right: 1px solid var(--surface1); background: var(--mantle); }
 .scheme-row { display: flex; align-items: center; gap: 8px; min-height: var(--row); padding: 0 8px; border-radius: 4px; cursor: pointer; font-size: 13px; content-visibility: auto; contain-intrinsic-size: auto var(--row); }
@@ -668,7 +674,7 @@ input[type=radio] { flex: none; width: 16px; height: 16px; margin: 0; accent-col
 }
 /* The settings are nearly as tall as the window: their buttons are where the
    toasts would be. */
-.app:has(.modal.settings) .toasts { right: auto; left: calc(16px + var(--inset-left)); }
+.app:not([data-layout=phone]):has(.modal.settings) .toasts { right: auto; left: calc(16px + var(--inset-left)); }
 .toast {
   display: flex;
   align-items: flex-start;

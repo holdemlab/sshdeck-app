@@ -70,6 +70,79 @@ test('an imported file opens the editor and is stored by a save', async ({ page,
   await expect(field(page, 'selection_foreground')).toHaveValue('#222222');
 });
 
+// The file picker stays out until the test answers: held gets each request.
+async function holdImport(page) {
+  const held = [];
+  await page.route('**/wails/runtime', (route) => (route.request().postData()?.includes('.Service.ImportSchemeFile"')
+    ? void held.push(route) : route.fallback()));
+  return held;
+}
+
+// Lets the answer through and waits until the page had the time to act on it.
+async function answer(page, route, reply) {
+  const done = page.waitForResponse((r) => r.request() === route.request());
+  await (reply ? route.fulfill(reply) : route.fallback());
+  await (await done).finished();
+  await page.evaluate(async () => {
+    await window.sshdeckDebug.api.boot('en-US');
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  });
+}
+
+const PANEL = (page) => id(page, 'settings-panel-appearance');
+const BROKEN = { status: 422, contentType: 'text/plain', body: '[E_IO] cannot read the file' };
+
+test('while the file picker is out the settings wait, afterwards they work again', async ({ page, app }) => {
+  const held = await holdImport(page);
+  const made = calls(page);
+  await openPicker(page);
+  for (const [n, outcome] of ['a cancelled picker', 'a file', 'an error'].entries()) {
+    await id(page, 'scheme-import').click();
+    await expect.poll(() => held.length, outcome).toBe(n + 1);
+    await expect(PANEL(page), outcome).toHaveAttribute('inert', /.*/);
+    await expect(id(page, 'settings-save')).toBeDisabled();
+    await expect(id(page, 'settings-save')).toHaveAttribute('aria-busy', 'true');
+    // neither a pointer nor the keyboard gets through
+    for (const button of ['scheme-new', 'scheme-import']) await id(page, button).click({ force: true });
+    await page.keyboard.press('Enter');
+    await expect(editor(page)).toHaveCount(0);
+    expect(made.filter((m) => m === 'ImportSchemeFile')).toHaveLength(n + 1);
+    expect(made).not.toContain('SaveSettings');
+
+    if (outcome === 'a file') await offer(app, 'late.conf', conf('Late'));
+    await answer(page, held[n], outcome === 'an error' ? BROKEN : undefined);
+    if (outcome === 'a file') {
+      await expect(field(page, 'name')).toHaveValue('Late');
+      await id(page, 'se-cancel').click();
+    }
+    await expect(PANEL(page), outcome).not.toHaveAttribute('inert', /.*/);
+    await expect(id(page, 'settings-save')).toBeEnabled();
+    await expect(id(page, 'scheme-import')).toBeEnabled();
+  }
+});
+
+test('the settings can be left while the picker is out, and the late answer is dropped', async ({ page, app }) => {
+  const held = await holdImport(page);
+  await offer(app, 'notes.txt', 'no colours here\n');
+  for (const [n, [what, close, reply]] of [
+    ['cancel, then a file without colours', () => dialog(page).getByRole('button', { name: 'Cancel', exact: true }).click()],
+    ['the cross, then an error', () => dialog(page).getByRole('button', { name: 'Close', exact: true }).click(), BROKEN],
+    ['Escape, then an error', () => page.keyboard.press('Escape'), BROKEN],
+  ].entries()) {
+    await load(page, app.url); // the phone's drawer and the toasts of the case before
+    await openPicker(page);
+    await id(page, 'scheme-import').click();
+    await expect.poll(() => held.length, what).toBe(n + 1);
+    await expect(id(page, 'settings-save'), what).toBeDisabled();
+    await close();
+    await expect(dialog(page), what).toHaveCount(0);
+    await answer(page, held[n], reply);
+    await expect(id(page, 'toast'), what).toHaveCount(0);
+    await expect(editor(page)).toHaveCount(0);
+    await expect(dialog(page)).toHaveCount(0);
+  }
+});
+
 test('a file without colours, or no file, opens nothing', async ({ page, app }) => {
   const made = calls(page);
   await openPicker(page);

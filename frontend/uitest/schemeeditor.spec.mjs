@@ -146,6 +146,26 @@ test('leaving the editor or the settings drops the draft', async ({ page }) => {
   expect(await stored(page)).toMatchObject({ terminalScheme: 'auto', customSchemes: [] });
 });
 
+test('a held Escape closes one window only', async ({ page }) => {
+  await openPicker(page);
+  await id(page, 'scheme-new').click();
+  await field(page, 'name').focus();
+  await page.evaluate(() => {
+    window.repeats = [];
+    window.addEventListener('keydown', (e) => window.repeats.push(e.repeat), true);
+  });
+  await page.keyboard.down('Escape');
+  await expect(editor(page)).toHaveCount(0);
+  // the key is still down: these are its repeats
+  await page.keyboard.down('Escape');
+  await page.keyboard.down('Escape');
+  expect(await page.evaluate(() => window.repeats)).toEqual([false, true, true]);
+  await expect(dialog(page)).toBeVisible();
+  await page.keyboard.up('Escape');
+  await page.keyboard.press('Escape');
+  await expect(dialog(page)).toHaveCount(0);
+});
+
 test('a custom scheme is renamed, saved as a copy and deleted', async ({ page, app: server }) => {
   await preset(page, server.url, {
     customSchemes: [scheme(1, 'My Night')], terminalScheme: 'user-1', recentSchemes: ['user-1', 'dracula'],

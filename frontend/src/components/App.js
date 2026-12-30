@@ -78,7 +78,7 @@ export function App({ c }) {
   const dialogKey = state.dialog && `${state.dialog.type}:${state.dialog.node?.path.join('/') ?? ''}`;
 
   return html`
-    <div class="app" ref=${root} data-testid="app" data-layout=${ui.layout} data-theme=${ui.flavour} data-scheme=${ui.scheme.id} data-lang=${ui.lang}>
+    <div class="app" ref=${root} data-testid="app" data-layout=${ui.layout} data-theme=${ui.theme} data-scheme=${ui.scheme.id} data-lang=${ui.lang}>
       <${Sidebar} c=${c} state=${state} ui=${ui} />
       <main class="main">
         ${(state.tabs.length > 0 || ui.layout === 'phone') && html`<${TabBar} c=${c} state=${state} ui=${ui} />`}

@@ -5,16 +5,13 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/ho
 import { t } from '../i18n.js';
 import { ANSI_NAMES, AUTO, allSchemes, blankScheme, copyName, editable, filterSchemes, loadSchemes, nextId,
   ownSchemes, parseKittyConf, resolveColors, resolveScheme, schemeCounts } from '../schemes.js';
-import { FLAVOURS, fontStack, isDark } from '../theme.js';
+import { FLAVOURS, fontStack, isDark, mix, resolveTheme, tokensOf } from '../theme.js';
 import { html } from './html.js';
 import { Icon } from './Icon.js';
 import { Button, plain } from './Modal.js';
 
-// each flavour: its name and whether it is light or dark
-const THEMES = {
-  latte: ['Latte', 'look.light'], frappe: ['Frappé', 'look.dark'],
-  macchiato: ['Macchiato', 'look.dark'], mocha: ['Mocha', 'look.dark'],
-};
+export const FLAVOUR_NAMES = { latte: 'Latte', frappe: 'Frappé', macchiato: 'Macchiato', mocha: 'Mocha' };
+export const MAX_THEMES = 32;
 export const MAX_SCHEMES = 64;
 const FILTERS = [['all', 'scheme.filterAll'], ['dark', 'scheme.filterDark'], ['light', 'scheme.filterLight'],
   ['recent', 'scheme.filterRecent'], ['custom', 'scheme.filterCustom']];
@@ -33,8 +30,7 @@ const Block = ({ title, hint, actions, children }) => html`
     ${children}
   </section>`;
 
-function ThemeNote({ theme }) {
-  const name = THEMES[theme]?.[0] ?? t('settings.auto');
+function ThemeNote({ name }) {
   const [before, after] = t('appearance.themeNote', '\n').split('\n');
   return html`<p class="theme-note" data-testid="theme-note">
     <${Icon} name="check" /><span>${before}<strong>${name}</strong>${after}</span>
@@ -63,7 +59,7 @@ export function SchemePreview({ scheme, name, meta, font, fontSize }) {
     aria-label=${t('scheme.preview', name)} style=${{ background: colors.background, color: colors.foreground }}>
     <div class="scheme-title">
       <span data-testid="scheme-preview-name" style=${{ color: color(2) }}>${name}</span>
-      <span data-testid="scheme-preview-meta" style=${{ color: color(8) }}>${meta}</span>
+      <span data-testid="scheme-preview-meta" style=${{ color: mix(colors.foreground, colors.background, 0.6) }}>${meta}</span>
     </div>
     <div class="matrix-scroll" data-testid="scheme-matrix" style=${{ fontFamily: family }}>
       ${['default', '0', '1', '2', '3', '4', '5', '6', '7'].map((bg) => html`
@@ -112,7 +108,7 @@ function importedScheme(file, id, taken) {
 // SchemePicker is the block of the colour scheme: the list of the schemes with
 // its filters, the preview of the selected one and what can be done with it.
 // Moving in the list selects.
-function SchemePicker({ c, form, set, marks, shown, openEditor }) {
+function SchemePicker({ c, form, set, marks, shown, openEditor, picking }) {
   const [builtin, setBuiltin] = useState(null);
   const [filter, setFilter] = useState('all');
   const [query, setQuery] = useState('');
@@ -160,15 +156,13 @@ function SchemePicker({ c, form, set, marks, shown, openEditor }) {
   const add = (make) => {
     if (!full()) openEditor({ scheme: make(nextId(custom)), isNew: true });
   };
-  const importFile = async () => {
+  const importFile = () => {
     if (full()) return;
-    try {
-      const entry = importedScheme(await c.api.importSchemeFile(), nextId(custom), all.map((s) => s.name));
+    picking(c.api.importSchemeFile, (file) => {
+      const entry = importedScheme(file, nextId(custom), all.map((s) => s.name));
       if (entry) openEditor({ scheme: entry, isNew: true });
       else c.toast('error', t('scheme.notConf'));
-    } catch (err) {
-      if (err.code !== 'E_CANCELED') c.fail(err);
-    }
+    });
   };
   const edit = () => {
     if (mine) openEditor({ scheme: mine, isNew: false });
@@ -246,20 +240,54 @@ function SchemePicker({ c, form, set, marks, shown, openEditor }) {
   <//>`;
 }
 
-export function Appearance({ c, form, set, marks, select, number, fontOptions, fontHint, shown, openEditor }) {
+// ThemeBlock chooses the theme of the app, and makes, edits and deletes the
+// user's own.
+function ThemeBlock({ c, form, set, marks, select, openEditor }) {
+  const own = form.customThemes;
+  const mine = own.find((x) => x.id === form.theme);
+  const name = mine?.name ?? FLAVOUR_NAMES[form.theme] ?? t('settings.auto');
+
+  const customize = () => {
+    if (mine) openEditor({ theme: mine, isNew: false });
+    else if (own.length >= MAX_THEMES) c.toast('info', t('look.limit', MAX_THEMES));
+    else {
+      const base = resolveTheme(form.theme, window.matchMedia('(prefers-color-scheme: dark)').matches).id;
+      const copy = copyName(FLAVOUR_NAMES[base], own.map((x) => x.name), t('look.copy'));
+      openEditor({ theme: { id: nextId(own), name: copy, base, tokens: tokensOf(base) }, isNew: true });
+    }
+  };
+  const remove = async () => {
+    const yes = await c.confirm({
+      title: t('theme.deleteTitle'), text: t('theme.deleteText', mine.name), ok: t('common.delete'), danger: true,
+    });
+    if (!yes) return;
+    set('customThemes', own.filter((x) => x.id !== mine.id));
+    set('theme', mine.base);
+  };
+  const actions = html`
+    <${Button} id="theme-customize" data-testid="theme-customize" ...${marks('customThemes')} onClick=${customize}>
+      <${Icon} name="settings" size=${16} />${t('theme.customize')}<//>
+    ${mine && html`<${Button} data-testid="theme-delete" onClick=${remove}>
+      <${Icon} name="trash" size=${16} />${t('common.delete')}<//>`}`;
+
+  return html`<${Block} title=${t('appearance.theme')} hint=${t('appearance.themeHint')} actions=${actions}>
+    <div class="appearance-theme">
+      ${select('theme', 's-theme', t('settings.theme'), [['auto', t('settings.auto')],
+        ...FLAVOURS.map((f) => [f, `${FLAVOUR_NAMES[f]} (${t(f === 'latte' ? 'look.light' : 'look.dark')})`]),
+        ...[...own].sort((a, b) => a.name.localeCompare(b.name)).map((x) => [x.id, x.name])])}
+      <${ThemeNote} name=${name} />
+    </div>
+  <//>`;
+}
+
+export function Appearance({ c, form, set, marks, select, number, fontOptions, fontHint, shown, openEditor, picking }) {
   return html`
-    <${Block} title=${t('appearance.theme')} hint=${t('appearance.themeHint')}>
-      <div class="appearance-theme">
-        ${select('theme', 's-theme', t('settings.theme'), [['auto', t('settings.auto')],
-          ...FLAVOURS.map((f) => [f, `${THEMES[f][0]} (${t(THEMES[f][1])})`])])}
-        <${ThemeNote} theme=${form.theme} />
-      </div>
-    <//>
+    <${ThemeBlock} c=${c} form=${form} set=${set} marks=${marks} select=${select} openEditor=${openEditor} />
     <${Block} title=${t('settings.font')}>
       <div class="appearance-font">
         ${select('fontFamily', 's-font', t('settings.font'), fontOptions, fontHint)}
         ${number('fontSize', 's-font-size', t('settings.fontSize'))}
       </div>
     <//>
-    <${SchemePicker} c=${c} form=${form} set=${set} marks=${marks} shown=${shown} openEditor=${openEditor} />`;
+    <${SchemePicker} c=${c} form=${form} set=${set} marks=${marks} shown=${shown} openEditor=${openEditor} picking=${picking} />`;
 }

@@ -234,7 +234,7 @@ test('the preview shows the palette and a sample in the font of the form', async
   await expect(name).toHaveText('Adventure Time');
   await expect(name).toHaveCSS('color', rgb('#49b117'));
   await expect(meta).toHaveText('Dark · kitten themes');
-  await expect(meta).toHaveCSS('color', rgb('#4e7bbf'));
+  await expect(meta).toHaveCSS('color', rgb('#a18f8e')); // 60 % of the foreground over the background
 
   // nine blocks of two lines of eight names
   const matrix = id(page, 'scheme-matrix');
@@ -470,6 +470,46 @@ test('a refused scheme value brings up its control', async ({ page }) => {
     await expect(id(page, 'form-error')).toContainText('refused');
   }
 });
+
+test('an open terminal of the automatic scheme follows the system', async ({ page }, info) => {
+  test.skip(isPhone(info), 'the same on every layout');
+  const n = await connect(page);
+  for (const [system, background] of [['dark', '#1e1e2e'], ['light', '#eff1f5'], ['dark', '#1e1e2e']]) {
+    await page.emulateMedia({ colorScheme: system });
+    await expect.poll(async () => (await termTheme(page, n)).background, system).toBe(background);
+  }
+});
+
+test('a save while the collection is loading or missing keeps the scheme and the recents',
+  async ({ page, app: server }, info) => {
+    test.skip(isPhone(info), 'the same on every layout');
+    const saveScrollback = async (value) => {
+      await settingsSection(page, 'general');
+      await id(page, 's-scrollback').fill(value);
+      await id(page, 'settings-save').click();
+      await expect(dialog(page)).toHaveCount(0);
+    };
+
+    // still loading: the request is never answered
+    await page.route(CHUNK, () => {});
+    const own = { terminalScheme: 'sshdeck-frappe', recentSchemes: ['sshdeck-frappe', 'dracula'] };
+    await preset(page, server.url, own);
+    await openSettings(page, 'appearance');
+    await expect(id(page, 'scheme-loading')).toBeVisible();
+    await saveScrollback('4000');
+    expect(await stored(page)).toMatchObject({ ...own, scrollback: 4000 });
+
+    // it failed: the stored scheme is one of the collection
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
+    await page.route(CHUNK, (route) => route.abort());
+    const kitty = { terminalScheme: 'dracula', recentSchemes: ['dracula', 'adventure-time'] };
+    await preset(page, server.url, kitty);
+    await openSettings(page, 'appearance');
+    await expect(row(page, 'sshdeck-latte')).toHaveCount(1);
+    await expect(row(page, 'dracula')).toHaveCount(0);
+    await saveScrollback('3000');
+    expect(await stored(page)).toMatchObject({ ...kitty, scrollback: 3000 });
+  });
 
 test('on a phone the picker is one column that fingers can use', async ({ page }, info) => {
   test.skip(!isPhone(info), 'phone layout');

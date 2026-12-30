@@ -38,7 +38,7 @@ export function Modal({ testid, title, icon, onClose, footer, form = false, onSu
       // takes the focus now
       e.preventDefault();
       e.stopPropagation();
-      onClose();
+      if (!e.repeat) onClose(); // a held key closes one window only
       return;
     }
     if (e.key !== 'Tab') return;
