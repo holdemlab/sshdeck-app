@@ -142,7 +142,6 @@ test('the block has filters, a search, a list and a preview', async ({ page }) =
   await expect(block.locator('.block-head h3')).toHaveText('Terminal colour scheme');
   await expect(block.locator('.block-head .hint')).toHaveText(
     'A separate collection of presets based on kitten themes, with a live preview of the ANSI palette.');
-  await expect(block.locator('.block-head .toolbar button')).toHaveCount(0);
 
   const group = id(page, 'scheme-filters');
   await expect(group).toHaveAttribute('role', 'group');
@@ -455,17 +454,20 @@ test('the collection is fetched only when it is needed', async ({ page, app: ser
   await expect(app(page)).toHaveAttribute('data-scheme', 'sshdeck-latte');
 });
 
-test('a refused scheme value brings up the list', async ({ page }) => {
+test('a refused scheme value brings up its control', async ({ page }) => {
   let field = '';
   await page.route('**/wails/runtime', (route) => (route.request().postData()?.includes('.Service.SaveSettings"')
     ? route.fulfill({ status: 422, contentType: 'text/plain', body: `[E_INVALID] ${field}: refused` })
     : route.fallback()));
   await openPicker(page);
-  for (field of ['terminalScheme', 'recentSchemes', 'customSchemes']) {
+  for (const [name, control] of [['terminalScheme', 'scheme-list'], ['recentSchemes', 'scheme-list'],
+    ['customSchemes', 'scheme-edit']]) {
+    field = name;
     await settingsSection(page, 'general');
     await id(page, 'settings-save').click();
     await expect(dialog(page)).toHaveAttribute('data-section', 'appearance');
-    await expect(list(page), field).toBeFocused();
+    await expect(id(page, control), name).toBeFocused();
+    await expect(id(page, 'form-error')).toContainText('refused');
   }
 });
 

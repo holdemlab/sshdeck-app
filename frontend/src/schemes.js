@@ -177,3 +177,34 @@ export function searchColours({ foreground, background, color3 }) {
     activeMatchColorOverviewRuler: color3,
   };
 }
+
+// editable makes an entry of the settings from a scheme: a custom one has
+// every colour.
+export function editable(scheme, id, name) {
+  const { colors } = scheme;
+  return {
+    id, name, category: scheme.category,
+    colors: Object.fromEntries(COLOR_KEYS.map((key) => [key, colors[key] || colors.foreground])),
+  };
+}
+
+export function nextId(list) {
+  const used = new Set(list.map((x) => x.id));
+  let n = 1;
+  while (used.has(`user-${n}`)) n++;
+  return `user-${n}`;
+}
+
+// copyName names a copy: the name, cut to leave room, and the mark of the copy.
+export function copyName(name, taken, word) {
+  for (let n = 1; ; n++) {
+    const mark = n === 1 ? ` (${word})` : ` (${word} ${n})`;
+    // characters, as the service counts them
+    const full = [...name].slice(0, 40 - [...mark].length).join('').trimEnd() + mark;
+    if (!taken.includes(full)) return full;
+  }
+}
+
+export function blankScheme(id, name) {
+  return { id, name, category: 'dark', colors: { ...KITTY_DEFAULTS } };
+}

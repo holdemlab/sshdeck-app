@@ -3,18 +3,19 @@
 import { Component } from 'preact';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { t } from '../i18n.js';
-import { ANSI_NAMES, AUTO, allSchemes, filterSchemes, loadSchemes, ownSchemes, resolveScheme, schemeCounts }
-  from '../schemes.js';
+import { ANSI_NAMES, AUTO, allSchemes, blankScheme, copyName, editable, filterSchemes, loadSchemes, nextId,
+  ownSchemes, resolveScheme, schemeCounts } from '../schemes.js';
 import { FLAVOURS, fontStack } from '../theme.js';
 import { html } from './html.js';
 import { Icon } from './Icon.js';
-import { plain } from './Modal.js';
+import { Button, plain } from './Modal.js';
 
 // each flavour: its name and whether it is light or dark
 const THEMES = {
   latte: ['Latte', 'look.light'], frappe: ['Frappé', 'look.dark'],
   macchiato: ['Macchiato', 'look.dark'], mocha: ['Mocha', 'look.dark'],
 };
+export const MAX_SCHEMES = 64;
 const FILTERS = [['all', 'scheme.filterAll'], ['dark', 'scheme.filterDark'], ['light', 'scheme.filterLight'],
   ['recent', 'scheme.filterRecent'], ['custom', 'scheme.filterCustom']];
 // what a scheme is from, in the words of the terminal
@@ -22,14 +23,12 @@ const SOURCES = { kitty: 'kitten themes', sshdeck: 'sshdeck', user: 'custom' };
 
 // Block is a titled group of the appearance section; its actions go to the right
 // of the title.
-const Block = ({ title, hint, children }) => html`
+const Block = ({ title, hint, actions, children }) => html`
   <section class="appearance-block">
     <div class="block-head">
-      <div>
-        <h3>${title}</h3>
-        ${hint && html`<p class="hint">${hint}</p>`}
-      </div>
-      <div class="toolbar"></div>
+      <h3>${title}</h3>
+      <div class="toolbar">${actions}</div>
+      ${hint && html`<p class="hint">${hint}</p>`}
     </div>
     ${children}
   </section>`;
@@ -44,7 +43,10 @@ function ThemeNote({ theme }) {
 
 // SchemePreview shows a scheme as a terminal would: every colour on every
 // background, and a few lines in the chosen font.
-function SchemePreview({ scheme, name, meta, font, fontSize }) {
+export function SchemePreview({ scheme, name, meta, font, fontSize }) {
+  // the sample takes the size of the form as soon as it is one a terminal takes
+  const typed = Number(fontSize);
+  const size = Number.isInteger(typed) && typed >= 8 && typed <= 32 ? typed : 14;
   const { colors } = scheme;
   const color = (i) => colors[`color${i}`];
   const family = fontStack(font);
@@ -67,7 +69,7 @@ function SchemePreview({ scheme, name, meta, font, fontSize }) {
       ${['default', '0', '1', '2', '3', '4', '5', '6', '7'].map((bg) => html`
         <div class="matrix-block" data-bg=${bg}>${line(bg, false)}${line(bg, true)}</div>`)}
     </div>
-    <div class="scheme-sample" data-testid="scheme-sample" style=${{ fontFamily: family, fontSize: `${fontSize}px` }}>
+    <div class="scheme-sample" data-testid="scheme-sample" style=${{ fontFamily: family, fontSize: `${size}px` }}>
       <div><span style=${{ color: color(2) }}>alex@prod-eu-01</span>:<span style=${{ color: color(4) }}>~/sshdeck</span><span style=${{ color: color(3) }}> (main)</span>$ git status</div>
       <div>modified: <span data-testid="scheme-sample-selection" style=${{ background: colors.selection_background, color: colors.selection_foreground || 'inherit' }}>src/settings/appearance.ts</span> <span data-testid="scheme-sample-cursor" style=${{ background: colors.cursor, color: colors.cursor_text_color }}> </span></div>
       <div><span style=${{ color: color(1) }}>error:</span> connection refused</div>
@@ -95,9 +97,10 @@ class SchemeRow extends Component {
   }
 }
 
-// SchemePicker is the list of the schemes with its filters, and the preview of
-// the selected one. Moving in the list selects.
-function SchemePicker({ c, form, set, marks, shown }) {
+// SchemePicker is the block of the colour scheme: the list of the schemes with
+// its filters, the preview of the selected one and what can be done with it.
+// Moving in the list selects.
+function SchemePicker({ c, form, set, marks, shown, openEditor }) {
   const [builtin, setBuiltin] = useState(null);
   const [filter, setFilter] = useState('all');
   const [query, setQuery] = useState('');
@@ -130,11 +133,37 @@ function SchemePicker({ c, form, set, marks, shown }) {
   const shownRow = rows.some((s) => s.id === selected);
   const option = (id) => document.getElementById(`scheme-opt-${id}`);
 
-  // the list opens at the selected scheme
+  // the list opens at the selected scheme, and shows one just made
   useLayoutEffect(() => {
     const row = builtin && option(selected);
     if (row) list.current.scrollTop = row.offsetTop - (list.current.clientHeight - row.offsetHeight) / 2;
-  }, [builtin]);
+  }, [builtin, custom]);
+
+  const mine = custom.find((s) => s.id === selected);
+  const add = (make) => {
+    if (custom.length >= MAX_SCHEMES) c.toast('info', t('look.limit', MAX_SCHEMES));
+    else openEditor({ scheme: make(nextId(custom)), isNew: true });
+  };
+  const edit = () => {
+    if (mine) openEditor({ scheme: mine, isNew: false });
+    else add((id) => editable(current, id, copyName(current.name, custom.map((s) => s.name), t('look.copy'))));
+  };
+  const remove = async () => {
+    const yes = await c.confirm({
+      title: t('scheme.deleteTitle'), text: t('scheme.deleteText', mine.name), ok: t('common.delete'), danger: true,
+    });
+    if (!yes) return;
+    set('customSchemes', custom.filter((s) => s.id !== mine.id));
+    set('recentSchemes', recent.filter((id) => id !== mine.id));
+    set('terminalScheme', AUTO);
+  };
+  const actions = html`
+    <${Button} id="scheme-edit" data-testid="scheme-edit" disabled=${!builtin} ...${marks('customSchemes')} onClick=${edit}>
+      <${Icon} name="edit" size=${16} />${t(mine ? 'scheme.edit' : 'scheme.editCopy')}<//>
+    <${Button} data-testid="scheme-new" onClick=${() => add((id) => blankScheme(id, t('scheme.newName')))}>
+      <${Icon} name="plus" size=${16} />${t('scheme.new')}<//>
+    ${mine && html`<${Button} data-testid="scheme-delete" onClick=${remove}>
+      <${Icon} name="trash" size=${16} />${t('common.delete')}<//>`}`;
 
   const onKeyDown = (e) => {
     const inSearch = e.target !== list.current;
@@ -158,7 +187,7 @@ function SchemePicker({ c, form, set, marks, shown }) {
     option(next.id).scrollIntoView({ block: 'nearest' });
   };
 
-  return html`
+  return html`<${Block} title=${t('appearance.scheme')} hint=${t('appearance.schemeHint')} actions=${actions}>
     <div class="scheme-tools">
       <div class="scheme-filters" role="group" aria-label=${t('scheme.filter')} data-testid="scheme-filters">
         ${FILTERS.map(([name, label]) => html`
@@ -184,17 +213,12 @@ function SchemePicker({ c, form, set, marks, shown }) {
       </div>
       <${SchemePreview} scheme=${current} name=${automatic ? auto.name : current.name}
         meta=${`${current.category === 'light' ? 'Light' : 'Dark'} · ${automatic ? current.name : SOURCES[current.source]}`}
-        font=${form.fontFamily} fontSize=${sampleSize(form.fontSize)} />
-    </div>`;
+        font=${form.fontFamily} fontSize=${form.fontSize} />
+    </div>
+  <//>`;
 }
 
-// The sample takes the size of the form as soon as it is one a terminal takes.
-function sampleSize(value) {
-  const size = Number(value);
-  return Number.isInteger(size) && size >= 8 && size <= 32 ? size : 14;
-}
-
-export function Appearance({ c, form, set, marks, select, number, fontOptions, fontHint, shown }) {
+export function Appearance({ c, form, set, marks, select, number, fontOptions, fontHint, shown, openEditor }) {
   return html`
     <${Block} title=${t('appearance.theme')} hint=${t('appearance.themeHint')}>
       <div class="appearance-theme">
@@ -209,7 +233,5 @@ export function Appearance({ c, form, set, marks, select, number, fontOptions, f
         ${number('fontSize', 's-font-size', t('settings.fontSize'))}
       </div>
     <//>
-    <${Block} title=${t('appearance.scheme')} hint=${t('appearance.schemeHint')}>
-      <${SchemePicker} c=${c} form=${form} set=${set} marks=${marks} shown=${shown} />
-    <//>`;
+    <${SchemePicker} c=${c} form=${form} set=${set} marks=${marks} shown=${shown} openEditor=${openEditor} />`;
 }

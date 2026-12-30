@@ -4,6 +4,7 @@ import { HOTKEY_ACTIONS, checkCombo, comboLabel, comboOf, conflictOf } from '../
 import { BUNDLED_FONTS } from '../theme.js';
 import { pushRecent } from '../schemes.js';
 import { Appearance } from './Appearance.js';
+import { SchemeEditor } from './SchemeEditor.js';
 import { html } from './html.js';
 import { Icon } from './Icon.js';
 import { Button, Field, Modal, plain } from './Modal.js';
@@ -27,7 +28,7 @@ const FIELDS = {
   hotkeys: ['hotkeys', 'hotkey-copy'],
   terminalScheme: ['appearance', 'scheme-list'],
   recentSchemes: ['appearance', 'scheme-list'],
-  customSchemes: ['appearance', 'scheme-list'],
+  customSchemes: ['appearance', 'scheme-edit'],
 };
 
 // Menu is the tab list of the sections: the selection follows the focus.
@@ -212,6 +213,7 @@ export function SettingsDialog({ c, state, dialog }) {
   seen.current ||= section === 'appearance';
   const [fonts, setFonts] = useState(null);
   const [failure, setFailure] = useState('');
+  const [editor, setEditor] = useState(null); // { scheme, isNew }
   const [refused, setRefused] = useState(null); // { field } of the last save
   const [busy, setBusy] = useState(false);
   // a save waits for its font, and the dialog may be closed meanwhile
@@ -250,6 +252,15 @@ export function SettingsDialog({ c, state, dialog }) {
       <input data-testid=${id} type="checkbox" checked=${form[name]} onChange=${(e) => set(name, e.currentTarget.checked)} />
       <span>${label}</span>
     </label>`;
+
+  // what the editor gives back goes into the form, and is selected
+  const keepScheme = (entry) => {
+    const list = form.customSchemes;
+    set('customSchemes', list.some((s) => s.id === entry.id)
+      ? list.map((s) => (s.id === entry.id ? entry : s)) : [...list, entry]);
+    set('terminalScheme', entry.id);
+    setEditor(null);
+  };
 
   const fontOptions = () => {
     // a bundled name stands for the bundled font, whatever is installed
@@ -325,7 +336,7 @@ export function SettingsDialog({ c, state, dialog }) {
         <${Panel} id="appearance" section=${section} busy=${busy}>
           <${Appearance} c=${c} state=${state} form=${form} set=${set} marks=${marks} select=${select} number=${number}
             fontOptions=${fontOptions()} fontHint=${fonts?.length === 0 ? t('settings.fontNone') : undefined}
-            shown=${seen.current} />
+            shown=${seen.current} openEditor=${setEditor} />
         <//>
         ${platform !== 'android' && html`<${Panel} id="hotkeys" section=${section} busy=${busy}>
           <${Hotkeys} form=${form} set=${set} defaults=${state.boot.defaults} />
@@ -353,5 +364,7 @@ export function SettingsDialog({ c, state, dialog }) {
         <${Panel} id="hosts" section=${section} busy=${busy}><${KnownHosts} c=${c} /><//>
         <${Panel} id="about" section=${section} busy=${busy}><${About} c=${c} boot=${state.boot} /><//>
       </div>
-    <//>`;
+    <//>
+    ${editor && html`<${SchemeEditor} c=${c} ...${editor} form=${form} onKeep=${keepScheme}
+      onClose=${() => setEditor(null)} />`}`;
 }
