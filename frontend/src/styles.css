@@ -502,6 +502,8 @@ input[type=radio] { flex: none; width: 16px; height: 16px; margin: 0; accent-col
 .block-head .toolbar { justify-content: flex-end; gap: 6px; }
 .block-head .toolbar .btn { flex: 0 0 auto; gap: 6px; padding: 4px 10px; font-size: 13px; }
 .block-head .hint { grid-column: 1 / -1; }
+/* buttons on two rows: the title stays beside the first */
+.app:not([data-layout=phone]) .block-head:has(.btn) h3 { align-self: start; line-height: var(--control); }
 .block-head h3 { font-size: 14px; color: var(--text); text-transform: none; letter-spacing: 0; }
 .appearance-font { display: grid; grid-template-columns: minmax(0, 1fr) 170px; gap: 12px; align-items: start; }
 .appearance-theme { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: end; }

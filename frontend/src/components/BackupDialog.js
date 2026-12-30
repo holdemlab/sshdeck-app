@@ -1,6 +1,7 @@
 // Export and import of the encrypted backup. The passphrase lives in this
 // dialog's state only and is cleared after every call that takes it.
 import { useEffect, useRef, useState } from 'preact/hooks';
+import { handToAndroid } from '../handoff.js';
 import { t } from '../i18n.js';
 import { html } from './html.js';
 import { Button, Field, Modal } from './Modal.js';
@@ -28,18 +29,6 @@ function Export({ c }) {
   const unlisten = useRef(() => {});
   useEffect(() => () => unlisten.current(), []);
 
-  // handToAndroid lets the system's save screen fetch the file, and resolves
-  // with what became of it.
-  const handToAndroid = ({ name, fetch }) => {
-    if (!window.sshdeckAndroid?.saveDocument) return Promise.reject(Object.assign(new Error(name), { code: 'E_UNSUPPORTED' }));
-    return new Promise((resolve) => {
-      const heard = (e) => resolve(e.detail);
-      window.addEventListener('sshdeck:saved', heard, { once: true });
-      unlisten.current = () => window.removeEventListener('sshdeck:saved', heard);
-      window.sshdeckAndroid.saveDocument(name, fetch);
-    });
-  };
-
   const save = async () => {
     const found = {};
     // characters, as the service counts them
@@ -63,7 +52,9 @@ function Export({ c }) {
         setPass2('');
       }
       if (result.fetch) {
-        const { ok, canceled } = await handToAndroid(result);
+        const hand = handToAndroid(result);
+        unlisten.current = hand.forget;
+        const { ok, canceled } = await hand.result;
         if (!ok) {
           if (!canceled) setFailure(t('errors.E_IO'));
           setBusy(false);

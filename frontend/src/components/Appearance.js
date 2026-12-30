@@ -4,8 +4,8 @@ import { Component } from 'preact';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { t } from '../i18n.js';
 import { ANSI_NAMES, AUTO, allSchemes, blankScheme, copyName, editable, filterSchemes, loadSchemes, nextId,
-  ownSchemes, resolveScheme, schemeCounts } from '../schemes.js';
-import { FLAVOURS, fontStack } from '../theme.js';
+  ownSchemes, parseKittyConf, resolveColors, resolveScheme, schemeCounts } from '../schemes.js';
+import { FLAVOURS, fontStack, isDark } from '../theme.js';
 import { html } from './html.js';
 import { Icon } from './Icon.js';
 import { Button, plain } from './Modal.js';
@@ -97,6 +97,18 @@ class SchemeRow extends Component {
   }
 }
 
+// importedScheme reads a picked .conf file into an entry of the settings, or
+// null when it has no colour of kitty.
+function importedScheme(file, id, taken) {
+  const { name: header, raw } = parseKittyConf(file.text);
+  if (Object.keys(raw).length === 0) return null;
+  const clean = (text) => [...text.replace(/\p{Cc}/gu, '').trim()].slice(0, 40).join('').trim();
+  const name = clean(header) || clean(file.name.replace(/\.[^.]*$/, '')) || t('scheme.newName');
+  const { colors } = resolveColors(raw);
+  return editable({ category: isDark(colors.background) ? 'dark' : 'light', colors },
+    id, taken.includes(name) ? copyName(name, taken, t('look.copy')) : name);
+}
+
 // SchemePicker is the block of the colour scheme: the list of the schemes with
 // its filters, the preview of the selected one and what can be done with it.
 // Moving in the list selects.
@@ -140,9 +152,23 @@ function SchemePicker({ c, form, set, marks, shown, openEditor }) {
   }, [builtin, custom]);
 
   const mine = custom.find((s) => s.id === selected);
+  const full = () => {
+    if (custom.length < MAX_SCHEMES) return false;
+    c.toast('info', t('look.limit', MAX_SCHEMES));
+    return true;
+  };
   const add = (make) => {
-    if (custom.length >= MAX_SCHEMES) c.toast('info', t('look.limit', MAX_SCHEMES));
-    else openEditor({ scheme: make(nextId(custom)), isNew: true });
+    if (!full()) openEditor({ scheme: make(nextId(custom)), isNew: true });
+  };
+  const importFile = async () => {
+    if (full()) return;
+    try {
+      const entry = importedScheme(await c.api.importSchemeFile(), nextId(custom), all.map((s) => s.name));
+      if (entry) openEditor({ scheme: entry, isNew: true });
+      else c.toast('error', t('scheme.notConf'));
+    } catch (err) {
+      if (err.code !== 'E_CANCELED') c.fail(err);
+    }
   };
   const edit = () => {
     if (mine) openEditor({ scheme: mine, isNew: false });
@@ -163,7 +189,9 @@ function SchemePicker({ c, form, set, marks, shown, openEditor }) {
     <${Button} data-testid="scheme-new" onClick=${() => add((id) => blankScheme(id, t('scheme.newName')))}>
       <${Icon} name="plus" size=${16} />${t('scheme.new')}<//>
     ${mine && html`<${Button} data-testid="scheme-delete" onClick=${remove}>
-      <${Icon} name="trash" size=${16} />${t('common.delete')}<//>`}`;
+      <${Icon} name="trash" size=${16} />${t('common.delete')}<//>`}
+    ${c.store.getState().boot.canPickFile && html`<${Button} data-testid="scheme-import" disabled=${!builtin}
+      onClick=${importFile}><${Icon} name="import" size=${16} />${t('scheme.import')}<//>`}`;
 
   const onKeyDown = (e) => {
     const inSearch = e.target !== list.current;

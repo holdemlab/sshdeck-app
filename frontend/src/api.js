@@ -15,6 +15,7 @@ const METHODS = [
   'ExportBackup', 'OpenBackup', 'UnlockBackup', 'ImportBackup', 'CloseBackup',
   'Fonts', 'OpenProject',
   'CheckUpdate', 'AutoCheckUpdate', 'InstallUpdate', 'OpenRelease',
+  'ImportSchemeFile', 'ExportScheme',
 ];
 
 export function createApi({ call, on }) {

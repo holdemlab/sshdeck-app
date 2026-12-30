@@ -40,6 +40,10 @@ export const palettes = {
   },
 };
 
+// isDark tells a background on which light text is read.
+export const isDark = (hex) => [0.2126, 0.7152, 0.0722]
+  .reduce((sum, share, i) => sum + share * parseInt(hex.slice(1 + 2 * i, 3 + 2 * i), 16), 0) / 255 < 0.5;
+
 export function resolveTheme(setting, prefersDark) {
   if (setting === 'auto') return prefersDark ? 'mocha' : 'latte';
   return setting;

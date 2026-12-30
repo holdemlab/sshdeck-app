@@ -1,6 +1,7 @@
 // The editor of a colour scheme of the user, a window over the settings. It
 // works on a draft: only what it hands back changes the form.
-import { useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
+import { handToAndroid } from '../handoff.js';
 import { t } from '../i18n.js';
 import { ANSI_NAMES, COLOR_KEYS, copyName, nextId } from '../schemes.js';
 import { MAX_SCHEMES, SchemePreview } from './Appearance.js';
@@ -29,6 +30,8 @@ export function SchemeEditor({ c, scheme, isNew, form, onKeep, onClose }) {
   const [draft, setDraft] = useState(scheme);
   const [typed, setTyped] = useState({}); // key → a text that is not a colour
   const [nameError, setNameError] = useState('');
+  const unlisten = useRef(() => {});
+  useEffect(() => () => unlisten.current(), []);
 
   const setColor = (key) => (text) => {
     const ok = HEX.test(text);
@@ -60,6 +63,27 @@ export function SchemeEditor({ c, scheme, isNew, form, onKeep, onClose }) {
     else onKeep({ ...entry, id: nextId(list), name: copyName(entry.name, list.map((s) => s.name), t('look.copy')) });
   };
 
+  const exportFile = async () => {
+    const entry = finished();
+    if (!entry) return;
+    try {
+      const file = await c.api.exportScheme(entry);
+      if (file.fetch) {
+        unlisten.current();
+        const hand = handToAndroid(file);
+        unlisten.current = hand.forget;
+        const { ok, canceled } = await hand.result;
+        if (!ok) {
+          if (!canceled) c.toast('error', t('errors.E_IO'));
+          return;
+        }
+      }
+      c.toast('info', t('scheme.exported', file.name));
+    } catch (err) {
+      if (err.code !== 'E_CANCELED') c.fail(err);
+    }
+  };
+
   const field = (key, label) => html`
     <${ColorField} key=${key} id=${`se-${key}`} label=${label} value=${draft.colors[key]} typed=${typed[key]}
       onText=${setColor(key)} />`;
@@ -74,6 +98,7 @@ export function SchemeEditor({ c, scheme, isNew, form, onKeep, onClose }) {
       onClose=${onClose} onSubmit=${done}
       footer=${html`
         <${Button} data-testid="se-cancel" onClick=${onClose}>${t('common.cancel')}<//>
+        <${Button} data-testid="se-export" onClick=${exportFile}>${t('scheme.export')}<//>
         ${!isNew && html`<${Button} data-testid="se-copy" onClick=${copy}>${t('look.saveCopy')}<//>`}
         <${Button} type="submit" kind="primary" data-testid="se-done">${t('look.done')}<//>`}>
       <div class="scheme-editor-layout">

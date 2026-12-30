@@ -57,6 +57,8 @@ func TestJSONFieldNames(t *testing.T) {
 		"ExportResult":  {app.ExportResult{}, "name saved fetch keys externalKeys"},
 		"BackupFile":    {app.BackupFile{}, "name size"},
 		"BackupPreview": {app.BackupPreview{}, "created platform app folders sessions knownHosts keys missingKeys externalKeys"},
+		"SchemeFile":    {app.SchemeFile{}, "name text"},
+		"SavedFile":     {app.SavedFile{}, "name saved fetch"},
 		"UpdateInfo":    {app.UpdateInfo{}, "available version inPlace package"},
 		"ImportResult":  {app.ImportResult{}, "sessions renamed knownHosts hostConflicts keys missingKeys jumpFromDevice"},
 
@@ -95,6 +97,7 @@ func TestExportedMethodSet(t *testing.T) {
 		FindFiles CancelFindFiles ListFolders
 		TmuxHistory
 		OpenEditor
+		ImportSchemeFile ExportScheme
 		OpenProject CheckUpdate AutoCheckUpdate InstallUpdate OpenRelease
 		ServiceShutdown`)
 	typ := reflect.TypeOf(&app.Service{})
