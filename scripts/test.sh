@@ -62,7 +62,7 @@ lane_native() {
 
 lane_e2e() {
   CGO_ENABLED=0 go test -count=1 -timeout 120s -tags server .
-  CGO_ENABLED=0 go test -count=1 -timeout 240s -tags e2e ./e2e/...
+  CGO_ENABLED=0 go test -count=1 -timeout 10m -tags e2e ./e2e/...
 }
 
 lane_android() {

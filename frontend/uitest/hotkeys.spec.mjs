@@ -136,9 +136,11 @@ test('Ctrl+wheel changes the size and does not scroll', async ({ page }) => {
   await expectSize(page, 14);
   await expectStored(page, { fontSize: 14 });
 
-  // several events at once are one step, and each is consumed
+  // several events at once are one step, and each is consumed; all are made
+  // first, as the time of an event is when it was made
   const taken = await visible(page, 'terminal').locator('.xterm-screen').evaluate((el) => Array.from({ length: 5 },
-    () => !el.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, ctrlKey: true, bubbles: true, cancelable: true }))));
+    () => new WheelEvent('wheel', { deltaY: -100, ctrlKey: true, bubbles: true, cancelable: true }))
+    .map((e) => !el.dispatchEvent(e)));
   expect(taken).toEqual([true, true, true, true, true]);
   await quiet(page);
   await expectSize(page, 15);

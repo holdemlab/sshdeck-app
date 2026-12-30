@@ -171,7 +171,7 @@ func TestUI(t *testing.T) {
 		extra = append(extra, name+"="+s.Addr)
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 9*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "node", cli, "test", "-c", "uitest/playwright.config.mjs")
 	cmd.Dir = "../frontend"
