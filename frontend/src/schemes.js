@@ -1,0 +1,97 @@
+// The colour schemes of the terminal: kitty's colour names, the collection's
+// compact rows and the four schemes of our own. No DOM.
+import { FLAVOURS, mix, palettes } from './theme.js';
+
+export const AUTO = 'auto';
+
+export const COLOR_KEYS = ['background', 'foreground', 'cursor', 'cursor_text_color', 'selection_background',
+  'selection_foreground', 'url_color', ...Array.from({ length: 16 }, (_, i) => `color${i}`)];
+
+export const ANSI_NAMES = ['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white'];
+
+// What kitty takes for a colour that a file does not give, in COLOR_KEYS order.
+const DEFAULTS = ['#000000', '#dddddd', '#cccccc', '#111111', '#fffacd', '#000000', '#0087bd',
+  '#000000', '#cc0403', '#19cb00', '#cecb00', '#0d73cc', '#cb1ed1', '#0dcdcd', '#dddddd',
+  '#767676', '#f2201f', '#23fd00', '#fffd00', '#1a8fff', '#fd28ff', '#14ffff', '#ffffff'];
+export const KITTY_DEFAULTS = Object.fromEntries(COLOR_KEYS.map((key, i) => [key, DEFAULTS[i]]));
+
+// The words a key accepts besides a colour.
+const SPECIAL = { cursor: 'none', selection_foreground: 'none', selection_background: 'none', cursor_text_color: 'background' };
+
+// parseKittyConf reads the name and the colour values of a kitty .conf.
+export function parseKittyConf(text) {
+  let name;
+  const raw = {};
+  for (const line of text.split('\n').map((l) => l.trim())) {
+    if (/^## name:/i.test(line)) name ??= line.slice('## name:'.length).trim();
+    if (line.startsWith('#')) continue;
+    const [key, value] = line.split(/\s+/);
+    if (value !== undefined && COLOR_KEYS.includes(key)) raw[key] = value.toLowerCase();
+  }
+  return { name: name ?? '', raw };
+}
+
+// resolveColors gives all the colours as #rrggbb; selection_foreground is '' when
+// the text keeps its colour. problems names the keys whose values were not used.
+export function resolveColors(raw) {
+  const problems = [];
+  const colors = {};
+  for (const key of COLOR_KEYS) {
+    let value = raw[key]?.toLowerCase();
+    if (/^#[0-9a-f]{3}$/.test(value)) value = value.replace(/[0-9a-f]/g, '$&$&');
+    if (value !== undefined && !/^#[0-9a-f]{6}$/.test(value) && value !== SPECIAL[key]) {
+      problems.push(key);
+      value = undefined;
+    }
+    colors[key] = value ?? KITTY_DEFAULTS[key];
+  }
+  if (colors.cursor === 'none') {
+    colors.cursor = colors.foreground;
+    colors.cursor_text_color = colors.background;
+  }
+  if (colors.cursor_text_color === 'background') colors.cursor_text_color = colors.background;
+  if (colors.selection_background === 'none') {
+    // reverse video
+    colors.selection_background = colors.foreground;
+    colors.selection_foreground = colors.background;
+  } else if (colors.selection_foreground === 'none') {
+    colors.selection_foreground = '';
+  }
+  return { colors, problems };
+}
+
+export function slug(name) {
+  return name.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 64) || 'scheme';
+}
+
+// decodeSchemes reads the rows of schemes.data.js: id, name, 1 for a dark one
+// and the colours in COLOR_KEYS order, six digits each.
+export function decodeSchemes(rows) {
+  return rows.map(([id, name, dark, hex]) => ({
+    id, name, category: dark ? 'dark' : 'light', source: 'kitty',
+    colors: Object.fromEntries(COLOR_KEYS.map((key, i) => {
+      const value = hex.slice(i * 6, i * 6 + 6);
+      return [key, value === '------' ? '' : `#${value}`];
+    })),
+  }));
+}
+
+// ownSchemes is the look of the terminal under each of the app's flavours.
+export function ownSchemes() {
+  return FLAVOURS.map((flavour) => {
+    const p = palettes[flavour];
+    const light = flavour === 'latte';
+    const six = [p.red, p.green, p.yellow, p.blue, p.pink, p.teal];
+    const values = [p.base, p.text, p.rosewater, p.base, mix(p.overlay2, p.base, 0.4), '', p.blue,
+      light ? p.subtext1 : p.surface1, ...six, light ? p.surface2 : p.subtext1,
+      light ? p.subtext0 : p.surface2, ...six, light ? p.surface1 : p.subtext0];
+    return {
+      id: `sshdeck-${flavour}`,
+      name: `sshdeck ${{ latte: 'Latte', frappe: 'Frappé', macchiato: 'Macchiato', mocha: 'Mocha' }[flavour]}`,
+      category: light ? 'light' : 'dark',
+      source: 'sshdeck',
+      colors: Object.fromEntries(COLOR_KEYS.map((key, i) => [key, values[i]])),
+    };
+  });
+}

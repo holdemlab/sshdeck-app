@@ -125,6 +125,9 @@ The app carries four terminal fonts, chosen under Settings, Appearance: JetBrain
 2.042 (adobe-fonts/source-code-pro). All are under the SIL Open Font License 1.1 and unmodified. The licence
 texts are in `frontend/public/fonts/*-OFL.txt` and inside the app under `/fonts/`.
 
+The terminal colour schemes are the names and colour values of the
+[kitty-themes](https://github.com/kovidgoyal/kitty-themes) collection.
+
 ## Not in this version
 
 Touch selection and copy on a phone, duplicating and drag-and-drop in the tree,

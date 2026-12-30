@@ -106,7 +106,7 @@ export function xtermTheme(flavour) {
 const ALIASES = { subtext: 'subtext0', overlay: 'overlay1', surface: 'surface2' };
 
 // mix puts share of one #rrggbb colour into another.
-const mix = (colour, into, share) => '#' + [1, 3, 5].map((i) => {
+export const mix = (colour, into, share) => '#' + [1, 3, 5].map((i) => {
   const [a, b] = [colour, into].map((c) => parseInt(c.slice(i, i + 2), 16));
   return Math.round(a * share + b * (1 - share)).toString(16).padStart(2, '0');
 }).join('');

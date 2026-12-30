@@ -1,0 +1,5 @@
+[
+  {"name": "Twin-One", "file": "themes/twin_dash.conf", "is_dark": true},
+  {"name": "Twin One", "file": "themes/twin_space.conf", "is_dark": true, "author": "Somebody", "blurb": "Not to be copied", "upstream": "https://example.org/x"},
+  {"name": "amber Paper", "file": "themes/amber_paper.conf", "license": "MIT", "num_settings": 9}
+]
