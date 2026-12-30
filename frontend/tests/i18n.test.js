@@ -191,3 +191,37 @@ test('the strings of the app themes', () => {
     assert.deepEqual([messages.en[key], messages.uk[key]], [en, uk], key);
   }
 });
+
+test('the strings of key names and of keys used in place', () => {
+  for (const [key, en, uk] of [
+    ['keys.labelHint', 'Shown in the lists of keys, for example prod, stage or dev. The file is not renamed.',
+      'Показується у списках ключів, наприклад prod, stage чи dev. Файл не перейменовується.'],
+    ['keys.fileOf', 'File: {0}', 'Файл: {0}'],
+    ['keys.copyIn', 'Copy into sshdeck', 'Скопіювати до sshdeck'],
+    ['keys.copyInHint', 'Without a copy the key is used where it lies. A copy stays when the original is removed.',
+      'Без копії ключ використовується там, де лежить. Копія лишається, якщо оригінал видалити.'],
+    ['keys.add', 'Add key', 'Додати ключ'],
+    ['keys.rename', 'Rename', 'Перейменувати'],
+    ['keys.missing', 'file unavailable', 'файл недоступний'],
+    ['keys.missingOption', '{0} (file unavailable)', '{0} (файл недоступний)'],
+    ['keys.known', '“{0}” is already in Keys', 'Ключ «{0}» уже є в «Ключах»'],
+    ['keys.remove', 'Remove from the list', 'Прибрати зі списку'],
+    ['keys.removeTitle', 'Remove the key from the list?', 'Прибрати ключ зі списку?'],
+    ['keys.removeText',
+      '“{0}” will be taken off the list and no longer offered to every server. Its file stays where it is and is not changed; sessions that name it keep using it.',
+      'Ключ «{0}» буде прибрано зі списку, і він більше не пропонуватиметься всім серверам. Його файл лишиться на місці без змін; сесії, де його вказано, і далі ним користуватимуться.'],
+    ['err.keyLabel', 'Use 1 to 64 characters, without line breaks or other control characters',
+      'Від 1 до 64 символів, без розривів рядка та інших керівних символів'],
+    ['err.keyNameTaken', 'Another key already has this name', 'Таку назву вже має інший ключ'],
+    ['err.keyWaiting', 'Add the key or cancel it first', 'Спершу додайте ключ або скасуйте'],
+    ['err.keyFile', 'This file is not a private key that can be used', 'Цей файл не є приватним ключем, яким можна скористатися'],
+    ['form.identityOther', 'Other path…', 'Інший шлях…'],
+    ['form.identityPath', 'Path to the private key', 'Шлях до приватного ключа'],
+    ['form.keyKnown', '“{0}” is already in Keys and is chosen for this session',
+      'Ключ «{0}» уже є в «Ключах», його вибрано для цієї сесії'],
+    // keys used in place are listed in Keys and are not in a backup
+    ['backup.keys', 'Include the private keys kept in sshdeck', 'Додати приватні ключі, які зберігає sshdeck'],
+  ]) {
+    assert.deepEqual([messages.en[key], messages.uk[key]], [en, uk], key);
+  }
+});

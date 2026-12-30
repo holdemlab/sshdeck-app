@@ -106,7 +106,9 @@ another binary), so run it again only if the repository moves.
 
 `~/.config/sshdeck-app/` on Linux, `%APPDATA%\sshdeck-app\` on Windows, `~/Library/Application Support/sshdeck-app/`
 on macOS (or `$SSHDECK_APP_DIR` on all three), the app's private storage on Android:
-`sessions.yaml`, `settings.yaml`, `state.yaml`, `known_hosts` and `keys/`.
+`sessions.yaml`, `settings.yaml`, `state.yaml`, `known_hosts`, `keys/` and `keys.yaml` (the names of keys and the
+list of key files used where they lie). Version 0.4.0 ignores `keys.yaml`: after a downgrade the names and that
+list are hidden, not lost.
 Passwords and passphrases are never written to disk. sshdeck's own `~/.config/sshdeck` is only read, when you
 import its sessions into an empty tree.
 
@@ -114,7 +116,8 @@ import its sessions into an empty tree.
 
 Settings, Backup exports the settings, the session tree and the known hosts into one `.sshdeck` file, encrypted
 with a passphrase of at least 12 characters (Argon2id, XChaCha20-Poly1305). The private keys of the app's key
-store go in only when you tick the box; remembered passwords never do. Key files outside the app are not read.
+store go in only when you tick the box; remembered passwords never do. The names of keys travel with the backup.
+Key files outside the app, those used where they lie included, are not read.
 Import either adds to what is there or replaces the settings and sessions; keys and known hosts are only ever
 added. A forgotten passphrase cannot be recovered.
 

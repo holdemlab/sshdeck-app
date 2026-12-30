@@ -73,7 +73,8 @@ type Service struct {
 	warnings []string
 
 	treeMu sync.Mutex // sessions.yaml and state.yaml
-	keyMu  sync.Mutex // the key store
+	keyMu  sync.Mutex // the key store, keys.yaml and picked
+	picked *pickedKey // the key file that waits for its name
 
 	updateMu  sync.Mutex                 // one check or installation at a time; taken with no other lock
 	startOnce sync.Once                  // the check at start
@@ -125,6 +126,9 @@ func New(opts Options) (*Service, error) {
 	var err error
 	if s.settings, err = loadSettings(s.settingsPath(), platform); err != nil {
 		s.warnings = append(s.warnings, "settings.yaml: "+err.Error())
+	}
+	if _, err := loadKeyBook(s.keyBookPath()); err != nil {
+		s.warnings = append(s.warnings, "keys.yaml: "+err.Error())
 	}
 	s.mgr = session.NewManager(session.Options{
 		ReplayBytes: ReplayBytes, MaxChunk: MaxChunk, Secrets: s.secrets, OnLive: s.live.set,
@@ -217,5 +221,5 @@ func (s *Service) ServiceShutdown() error {
 	s.mgr.Shutdown()
 	s.live.close()
 	s.setPending(nil)
-	return nil
+	return s.CancelKeyFile()
 }

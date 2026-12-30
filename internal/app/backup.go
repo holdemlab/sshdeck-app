@@ -111,6 +111,7 @@ type backupPayload struct {
 	Sessions   string          `json:"sessions"`
 	KnownHosts string          `json:"knownHosts"`
 	Keys       []backupKey     `json:"keys"`
+	KeyBook    []keyEntry      `json:"keyBook"` // keys.yaml; absent in older files
 }
 
 // unlocked is a decrypted and checked backup, waiting to be applied.
@@ -473,10 +474,10 @@ func (s *Service) portable(identity string) string {
 	return identity
 }
 
-// externalKeys counts the distinct key files outside the app that the tree
-// and the settings name. A built-in default path counts only when the file is
-// there: nobody chose it.
-func (s *Service) externalKeys(tree *config.Config, identities []string) int {
+// externalKeys counts the distinct key files outside the app that the tree, the
+// settings and the list of files used in place name. A built-in default path
+// counts only when the file is there: nobody chose it.
+func (s *Service) externalKeys(tree *config.Config, identities []string, book []keyEntry) int {
 	seen := map[string]bool{}
 	add := func(id string) {
 		if id != "" && !strings.HasPrefix(id, keyRef) {
@@ -484,6 +485,11 @@ func (s *Service) externalKeys(tree *config.Config, identities []string) int {
 		}
 	}
 	eachDefaults(tree, func(d *config.Defaults) { add(d.Identity) })
+	for _, e := range book {
+		if e.Linked {
+			add(e.Path)
+		}
+	}
 	defaults := DefaultSettings(s.platform).Identities
 	for _, id := range identities {
 		if slices.Contains(defaults, id) {
@@ -569,7 +575,11 @@ func (s *Service) snapshotBackup(includeKeys bool) (p backupPayload, external in
 	for i, id := range settings.Identities {
 		settings.Identities[i] = s.portable(id)
 	}
-	external = s.externalKeys(tree, settings.Identities) // stored keys are "@keys/" by now
+	book, err := s.wholeKeyBook()
+	if err != nil {
+		return p, 0, err
+	}
+	external = s.externalKeys(tree, settings.Identities, book) // stored keys are "@keys/" by now
 	sessions, err := encodeTree(tree)
 	if err != nil {
 		return p, 0, wrap(CodeInternal, err)
@@ -590,7 +600,7 @@ func (s *Service) snapshotBackup(includeKeys bool) (p backupPayload, external in
 	}
 	return backupPayload{
 		Format: backupFormat, App: Version, Created: time.Now().UTC().Format(time.RFC3339), Platform: s.platform,
-		Settings: raw, Sessions: string(sessions), KnownHosts: string(hosts), Keys: keys,
+		Settings: raw, Sessions: string(sessions), KnownHosts: string(hosts), Keys: keys, KeyBook: book,
 	}, external, nil
 }
 
@@ -745,6 +755,23 @@ func (s *Service) parseBackup(plain []byte) (*unlocked, error) {
 		}
 		seen[k.Name] = true
 	}
+	if len(u.payload.KeyBook) > MaxKeyEntries {
+		return nil, bad("more than %d key names", MaxKeyEntries)
+	}
+	paths := map[string]bool{}
+	for i := range u.payload.KeyBook {
+		e := &u.payload.KeyBook[i]
+		name, store := strings.CutPrefix(e.Path, keyRef)
+		if e.Path == "" || paths[e.Path] || (store && checkKeyName(name) != nil) {
+			return nil, bad("invalid or repeated key path")
+		}
+		paths[e.Path] = true
+		if e.Name != "" {
+			if e.Name, err = checkKeyLabel(e.Name); err != nil {
+				return nil, bad("an invalid key name")
+			}
+		}
+	}
 	return u, nil
 }
 
@@ -785,14 +812,15 @@ func (s *Service) UnlockBackup(passphrase string) (BackupPreview, error) {
 		Folders: countFolders(u.tree.Folders), Sessions: countSessions(u.tree),
 		KnownHosts: len(hostList([]byte(u.payload.KnownHosts))),
 		Keys:       []string{}, MissingKeys: []string{},
-		ExternalKeys: s.externalKeys(u.tree, u.settings.Identities),
+		ExternalKeys: s.externalKeys(u.tree, u.settings.Identities, u.payload.KeyBook),
 	}
+	shown := func(name string) string { return labelOf(u.payload.KeyBook, keyRef+name, name) }
 	for _, k := range u.payload.Keys {
-		p.Keys = append(p.Keys, k.Name)
+		p.Keys = append(p.Keys, shown(k.Name))
 	}
 	for _, name := range keyRefs(u.tree, u.settings.Identities) {
 		if !hasEntry(u.payload.Keys, name) && !s.hasKey(name) {
-			p.MissingKeys = append(p.MissingKeys, name)
+			p.MissingKeys = append(p.MissingKeys, shown(name))
 		}
 	}
 	return p, nil
@@ -851,6 +879,43 @@ func mergeKnownHosts(have, add []byte) (out []byte, added, conflicts int) {
 		}
 	}
 	return out, added, conflicts
+}
+
+// mergeKeyBook adds the key names and the files used in place of the backup to
+// those of this device, which win. names and written come from planKeys.
+// s.keyMu is held.
+func (s *Service) mergeKeyBook(p backupPayload, names map[string]string, written []backupKey) (book []keyEntry, changed bool, err error) {
+	local, err := s.wholeKeyBook()
+	if err != nil {
+		return nil, false, err
+	}
+	// A name left behind here does not go to a key that this import creates.
+	book = slices.DeleteFunc(slices.Clone(local), func(e keyEntry) bool {
+		file, ok := strings.CutPrefix(e.Path, keyRef)
+		return ok && hasEntry(written, file)
+	})
+	for _, e := range p.KeyBook {
+		if file, ok := strings.CutPrefix(e.Path, keyRef); ok {
+			if final, inFile := names[file]; inFile {
+				file = final
+			} else if !s.hasKey(file) {
+				continue
+			}
+			e.Path, e.Linked = keyRef+file, false
+		} else if p.Platform != s.platform || !filepath.IsAbs(e.Path) || filepath.Clean(e.Path) != e.Path {
+			continue
+		}
+		if entryAt(book, e.Path) >= 0 {
+			continue
+		}
+		if hasLabel(book, e.Name) {
+			e.Name = ""
+		}
+		if (e.Linked || e.Name != "") && len(book) < MaxKeyEntries {
+			book = append(book, e)
+		}
+	}
+	return book, !slices.Equal(local, book), nil
 }
 
 // change is one file of an import with what it held before.
@@ -947,7 +1012,7 @@ func (s *Service) apply(mode string, p backupPayload, settings Settings, tree *c
 	}
 	for _, name := range refs {
 		if _, ok := names[name]; !ok && !s.hasKey(name) {
-			res.MissingKeys = append(res.MissingKeys, name)
+			res.MissingKeys = append(res.MissingKeys, labelOf(p.KeyBook, keyRef+name, name))
 		}
 	}
 	local := func(id string) string {
@@ -969,6 +1034,20 @@ func (s *Service) apply(mode string, p backupPayload, settings Settings, tree *c
 			changes = append(changes, c)
 		}
 		return err
+	}
+
+	book, changed, err := s.mergeKeyBook(p, names, newKeys)
+	if err != nil {
+		return res, err
+	}
+	if changed {
+		data, err := encodeKeyBook(book)
+		if err != nil {
+			return res, err
+		}
+		if err := add(s.keyBookPath(), data); err != nil {
+			return res, err
+		}
 	}
 
 	have, err := s.readKnownHosts()

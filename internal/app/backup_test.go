@@ -146,6 +146,13 @@ type payload struct {
 	Sessions   string         `json:"sessions"`
 	KnownHosts string         `json:"knownHosts"`
 	Keys       []payloadKey   `json:"keys"`
+	KeyBook    []payloadEntry `json:"keyBook,omitempty"` // absent in backups of v0.4.0
+}
+
+type payloadEntry struct {
+	Path   string `json:"path"`
+	Name   string `json:"name"`
+	Linked bool   `json:"linked"`
 }
 
 type payloadKey struct {
@@ -1027,9 +1034,11 @@ func TestImportRollback(t *testing.T) {
 	p.Sessions = fileTree
 	p.KnownHosts = hostLine(t, "new.example", edKey(t))
 	p.Keys = []payloadKey{{Name: "imported", Private: privateKey(t), Public: "p\n"}}
+	p.KeyBook = []payloadEntry{{Path: "@keys/imported", Name: "prod"}, {Path: "/nowhere/linked", Name: "stage", Linked: true}}
 	for name, have := range map[string]map[string]string{
-		"with files": {"sessions.yaml": deviceTree, "known_hosts": hostLine(t, "a.example", edKey(t)), "keys/mine": privateKey(t)},
-		"empty":      {},
+		"with files": {"sessions.yaml": deviceTree, "known_hosts": hostLine(t, "a.example", edKey(t)), "keys/mine": privateKey(t),
+			"keys.yaml": "keys:\n  - path: '@keys/mine'\n    name: mine-label\n"},
+		"empty": {},
 	} {
 		t.Run(name, func(t *testing.T) {
 			d := newDevice(t, dirWith(t, have))

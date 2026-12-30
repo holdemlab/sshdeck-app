@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { validateSession, validateFolder, validateKeyName } from '../src/validate.js';
+import { validateSession, validateFolder, validateKeyName, validateKeyLabel } from '../src/validate.js';
 
 test('sessions', () => {
   assert.deepEqual(validateSession({ name: 'a', host: 'h', port: '' }), {});
@@ -21,5 +21,16 @@ test('key names', () => {
   for (const ok of ['', 'a', '_x', 'id_ed25519', 'A.b-c', 'a'.repeat(64)]) assert.equal(validateKeyName(ok), '', ok);
   for (const bad of ['.a', '-a', 'a/b', '../a', 'a b', 'a.pub', 'ключ', 'a'.repeat(65)]) {
     assert.equal(validateKeyName(bad), 'err.keyName', bad);
+  }
+});
+
+// The shown name of a key: a label, not a file name. The same rule as in Go.
+test('key labels', () => {
+  for (const ok of ['a', 'prod', 'Прод сервер (№1)', '  padded  ', 'a/b.pub', '.x', 'я'.repeat(64), '\u{1F511}'.repeat(64)]) {
+    assert.equal(validateKeyLabel(ok), '', ok);
+  }
+  for (const empty of ['', '   ']) assert.equal(validateKeyLabel(empty), 'err.keyNameRequired', JSON.stringify(empty));
+  for (const bad of ['a'.repeat(65), '\u{1F511}'.repeat(65), 'a\nb', 'a\tb', 'a\u0000b', 'a\u202eb', 'a\u200bb', 'a\u00a0b', 'a\u2028b']) {
+    assert.equal(validateKeyLabel(bad), 'err.keyLabel', JSON.stringify(bad));
   }
 });

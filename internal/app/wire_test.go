@@ -10,7 +10,7 @@ import (
 	"github.com/holdemlab/sshdeck-app/internal/app"
 )
 
-// Golden wire format: three example messages, byte for byte.
+// Golden wire format: example messages, byte for byte.
 func TestWireFormatGolden(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
@@ -23,6 +23,8 @@ func TestWireFormatGolden(t *testing.T) {
 			`{"id":3,"att":7,"kind":"output","offset":1024,"data":"aGk="}`},
 		"prompt": {app.SessionEvent{ID: 3, Att: 7, Kind: "prompt", Prompt: &app.Prompt{ID: 5, Text: "demo@127.0.0.1's password: ", Kind: "secret"}},
 			`{"id":3,"att":7,"kind":"prompt","offset":0,"prompt":{"id":5,"text":"demo@127.0.0.1's password: ","echo":false,"kind":"secret"}}`},
+		"no listed key": {app.KeyPick{File: "id", Name: "id", Choice: true},
+			`{"file":"id","name":"id","choice":true,"existing":null}`},
 	} {
 		got, err := json.Marshal(c.v)
 		check(t, err)
@@ -51,7 +53,8 @@ func TestJSONFieldNames(t *testing.T) {
 		"FolderEdit":    {app.FolderEdit{}, "oldPath name color"},
 		"AttachResult":  {app.AttachResult{}, "att info"},
 		"ForwardInfo":   {app.ForwardInfo{}, "spec describe kind wanted state error addr active total bytes public"},
-		"KeyInfo":       {app.KeyInfo{}, "name path type fingerprint publicLine encrypted managed default"},
+		"KeyInfo":       {app.KeyInfo{}, "name path type fingerprint publicLine encrypted managed default linked missing"},
+		"KeyPick":       {app.KeyPick{}, "file name choice existing"},
 		"InstallResult": {app.InstallResult{}, "added key"},
 		"KnownHost":     {app.KnownHost{}, "host type fingerprint"},
 		"ExportResult":  {app.ExportResult{}, "name saved fetch keys externalKeys"},
@@ -92,7 +95,7 @@ func TestExportedMethodSet(t *testing.T) {
 		Tree SaveSession DeleteSession SaveFolder DeleteFolder SetCollapsed ImportSessions
 		Connect OpenLocal Sessions Attach Detach DetachAll Ack Write Resize Answer CancelPrompt Reconnect Disconnect CloseSession
 		Forwards AddForward ToggleForward RemoveForward
-		Keys GenerateKey ImportKey ImportKeyFile DeleteKey SetKeyDefault InstallKey UseKey KnownHosts ForgetHost SetStatusBar SetSidebar SetFontSize
+		Keys GenerateKey ImportKey PickKeyFile AddKeyFile CancelKeyFile RenameKey DeleteKey SetKeyDefault InstallKey UseKey KnownHosts ForgetHost SetStatusBar SetSidebar SetFontSize
 		ExportBackup OpenBackup UnlockBackup ImportBackup CloseBackup Fonts ClearOutput SaveLog
 		FindFiles CancelFindFiles ListFolders
 		TmuxHistory

@@ -10,7 +10,7 @@ const METHODS = [
   'Connect', 'OpenLocal', 'Sessions', 'Attach', 'Detach', 'DetachAll', 'Ack', 'Write', 'Resize', 'Answer',
   'CancelPrompt', 'Reconnect', 'Disconnect', 'CloseSession', 'ClearOutput', 'SaveLog', 'TmuxHistory', 'FindFiles', 'CancelFindFiles', 'ListFolders', 'OpenEditor',
   'Forwards', 'AddForward', 'ToggleForward', 'RemoveForward',
-  'Keys', 'GenerateKey', 'ImportKey', 'ImportKeyFile', 'DeleteKey', 'SetKeyDefault', 'InstallKey', 'UseKey',
+  'Keys', 'GenerateKey', 'ImportKey', 'PickKeyFile', 'AddKeyFile', 'CancelKeyFile', 'RenameKey', 'DeleteKey', 'SetKeyDefault', 'InstallKey', 'UseKey',
   'KnownHosts', 'ForgetHost',
   'ExportBackup', 'OpenBackup', 'UnlockBackup', 'ImportBackup', 'CloseBackup',
   'Fonts', 'OpenProject',

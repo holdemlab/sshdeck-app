@@ -85,7 +85,7 @@ async function startApp(home, extra) {
 // One sshdeck process in its own temporary directory. pickDir is what the
 // file picker reads (the first file by name), saveDir is where a save dialog
 // writes; with save 'offer' there is no dialog, as on Android.
-async function makeApp(seed, save, testInfo, fonts = '', update = '', settings = '', find = '') {
+async function makeApp(seed, save, testInfo, fonts = '', update = '', settings = '', find = '', pick = '') {
   const tmp = await mkdtemp(path.join(os.tmpdir(), 'sshdeck-ui-'));
   const home = path.join(tmp, 'home');
   const data = path.join(home, '.config', 'sshdeck-app');
@@ -123,6 +123,7 @@ async function makeApp(seed, save, testInfo, fonts = '', update = '', settings =
     ...(fonts ? { SSHDECK_APP_FONTS: fonts } : {}),
     ...(update ? { SSHDECK_APP_UPDATE: update } : {}),
     ...(find ? { PATH: `${bin}:${process.env.PATH}` } : {}),
+    ...(pick ? { SSHDECK_APP_PICK: pick } : {}),
   };
   let app = await startApp(home, env);
   const quit = async () => {
@@ -170,8 +171,11 @@ export const test = base.extend({
   settings: ['', { option: true }],
   // find: the body of an sh script that stands in for find; '' is the system's
   find: ['', { option: true }],
-  app: async ({ seed, save, fonts, update, settings, find }, use, testInfo) => {
-    const app = await makeApp(seed, save, testInfo, fonts, update, settings, find);
+  // pick: 'temp' makes the file picker hand out temporary copies, as on
+  // Android; '' is a desktop dialog, whose files are the user's own.
+  pick: ['', { option: true }],
+  app: async ({ seed, save, fonts, update, settings, find, pick }, use, testInfo) => {
+    const app = await makeApp(seed, save, testInfo, fonts, update, settings, find, pick);
     await use(app);
     await app.stop();
   },
@@ -349,6 +353,24 @@ export async function expectNoFindEntry(page, testInfo) {
   }
   await expect(id(page, 'menu-find-files')).toHaveCount(0);
   if (isPhone(testInfo)) await page.keyboard.press('Escape');
+}
+
+// The Keys dialog.
+export const keyRow = (page, name) => page.locator(`[data-testid="key-row"][data-name="${name}"]`);
+export const listKeys = (page) => page.evaluate(() => window.sshdeckDebug.api.keys());
+export const newPrivateKey = () => generateKeyPairSync('ed25519',
+  { privateKeyEncoding: { type: 'pkcs8', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } }).privateKey;
+
+export async function openKeys(page) {
+  await sidebar(page);
+  await id(page, 'btn-keys').click();
+  await expect(id(page, 'dlg-keys')).toBeVisible();
+}
+
+// closeModal presses the close button in the header of a dialog.
+export async function closeModal(page, testid) {
+  await id(page, testid).getByRole('button', { name: messages.en['common.close'], exact: true }).first().click();
+  await expect(id(page, testid)).toHaveCount(0);
 }
 
 // askThenConfirm checks a destructive action: cancel keeps the row, confirm

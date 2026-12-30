@@ -1,4 +1,4 @@
-import { useState } from 'preact/hooks';
+import { useRef, useState } from 'preact/hooks';
 import { t } from '../i18n.js';
 import { validateSession } from '../validate.js';
 import { html } from './html.js';
@@ -24,7 +24,10 @@ export function SessionForm({ c, state, dialog }) {
   const [failure, setFailure] = useState('');
   const [busy, setBusy] = useState(false);
 
+  const waiting = useRef(null); // set while a picked key file waits for its name
+
   const save = async () => {
+    if (waiting.current) return waiting.current();
     const found = validateSession(form);
     setErrors(Object.fromEntries(Object.entries(found).map(([field, key]) => [field, t(key)])));
     setFailure('');
@@ -55,7 +58,7 @@ export function SessionForm({ c, state, dialog }) {
         <${Button} type="submit" kind="primary" busy=${busy} data-testid="form-save">${t('common.save')}<//>`}>
       <${Text} name="name" label=${t('form.name')} bind=${bind} error=${errors.name} />
       <${Text} name="host" label=${t('form.host')} bind=${bind} error=${errors.host} inputmode="url" />
-      <${Common} c=${c} state=${state} bind=${bind} set=${set} form=${form} errors=${errors} />
+      <${Common} c=${c} state=${state} bind=${bind} set=${set} form=${form} errors=${errors} hold=${waiting} />
       <${Text} name="folder" label=${t('form.folder')} bind=${bind} list="folders" placeholder=${t('form.topLevel')} />
       <${FolderList} state=${state} />
       <${Text} name="command" label=${t('form.command')} bind=${bind} help="command" onHelp=${c.openHelp} />

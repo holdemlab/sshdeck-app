@@ -1,7 +1,7 @@
 // Export and import of the encrypted backup.
 import { copyFile, readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { test, expect, id, row, sidebar, load, openSettings, isPhone, calls } from './fixtures.mjs';
+import { test, expect, id, row, sidebar, load, openSettings, isPhone, calls, openKeys, keyRow } from './fixtures.mjs';
 import { messages } from '../src/i18n.js';
 
 const PASS = 'correct horse battery';
@@ -124,6 +124,27 @@ test.describe('between devices', () => {
     const ids = ['echo', 'hex', 'dead', 'silent', 'fwd', 'public'].map((s) => `lab/${s}`).join(', ');
     await expect(id(page, 'backup-result'))
       .toContainText(`had no jump host in the file and now go through the one set on this device: ${ids}`);
+  });
+
+  test('the names of keys travel with a backup', async ({ page, app, another }) => {
+    const key = await api(page, 'generateKey', 'work', '');
+    await api(page, 'renameKey', key.path, 'prod');
+    await start(page, 's-export');
+    await id(page, 'backup-keys').check();
+    await exportWith(page, PASS);
+    await expect(dialog(page)).toHaveCount(0);
+    const [name] = await readdir(app.saveDir);
+    const second = await another('empty');
+    await copyFile(path.join(app.saveDir, name), path.join(second.pickDir, name));
+    await load(page, second.url);
+    await start(page, 's-import');
+    await unlock(page, PASS);
+    await expect(id(page, 'backup-preview')).toContainText(messages.en['backup.keysIn'].replace('{0}', 'prod'));
+    await id(page, 'backup-import').click();
+    await expect(id(page, 'backup-result')).toBeVisible();
+    await close(page);
+    await openKeys(page);
+    await expect(keyRow(page, 'prod')).toBeVisible();
   });
 
   test('a file that is no backup is named as such', async ({ page, app }) => {

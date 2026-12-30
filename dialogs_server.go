@@ -20,8 +20,14 @@ import (
 	"github.com/holdemlab/sshdeck-app/internal/app"
 )
 
-// pickFile is the first regular file of $SSHDECK_APP_PICK_DIR, by name.
+// pickFile is the first regular file of $SSHDECK_APP_PICK_DIR, by name. With
+// SSHDECK_APP_PICK=temp it comes with a cleanup, as a picker that hands out a
+// temporary copy does; the file itself stays for the test.
 func pickFile(*application.App) (string, func(), error) {
+	var cleanup func()
+	if os.Getenv("SSHDECK_APP_PICK") == "temp" {
+		cleanup = func() {}
+	}
 	dir := os.Getenv("SSHDECK_APP_PICK_DIR")
 	if dir == "" {
 		return "", nil, nil
@@ -32,7 +38,7 @@ func pickFile(*application.App) (string, func(), error) {
 	}
 	for _, e := range entries {
 		if e.Type().IsRegular() {
-			return filepath.Join(dir, e.Name()), nil, nil
+			return filepath.Join(dir, e.Name()), cleanup, nil
 		}
 	}
 	return "", nil, nil
