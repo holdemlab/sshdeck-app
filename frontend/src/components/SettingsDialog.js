@@ -1,26 +1,36 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { t } from '../i18n.js';
 import { HOTKEY_ACTIONS, checkCombo, comboLabel, comboOf, conflictOf } from '../hotkeys.js';
-import { BUNDLED_FONTS, FLAVOURS } from '../theme.js';
+import { BUNDLED_FONTS } from '../theme.js';
+import { pushRecent } from '../schemes.js';
+import { Appearance } from './Appearance.js';
+import { SchemeEditor } from './SchemeEditor.js';
+import { ThemeEditor } from './ThemeEditor.js';
 import { html } from './html.js';
+import { Icon } from './Icon.js';
 import { Button, Field, Modal, plain } from './Modal.js';
 
-const THEME_NAMES = { latte: 'Latte', frappe: 'Frappé', macchiato: 'Macchiato', mocha: 'Mocha' };
 const NUMBERS = ['fontSize', 'scrollback', 'keepalive', 'connectTimeout'];
-const SECTIONS = [['general', 'settings.general'], ['hotkeys', 'settings.hotkeys'], ['connection', 'settings.connection'],
-  ['security', 'settings.security'], ['hosts', 'settings.knownHosts'], ['about', 'settings.about']];
+// each section: its id, title and icon
+const SECTIONS = [['general', 'settings.general', 'settings'], ['appearance', 'settings.appearance', 'palette'],
+  ['hotkeys', 'settings.hotkeys', 'keyboard'], ['connection', 'settings.connection', 'server'],
+  ['security', 'settings.security', 'shield'], ['hosts', 'settings.knownHosts', 'list'], ['about', 'settings.about', 'info']];
 // where each field the service may refuse is: its section and control
 const FIELDS = {
   language: ['general', 's-language'],
-  theme: ['general', 's-theme'],
-  fontSize: ['general', 's-font-size'],
-  fontFamily: ['general', 's-font'],
+  theme: ['appearance', 's-theme'],
+  customThemes: ['appearance', 'theme-customize'],
+  fontSize: ['appearance', 's-font-size'],
+  fontFamily: ['appearance', 's-font'],
   scrollback: ['general', 's-scrollback'],
   connectTimeout: ['connection', 's-timeout'],
   keepalive: ['connection', 's-keepalive'],
   shell: ['connection', 's-shell'],
   editor: ['general', 's-editor'],
   hotkeys: ['hotkeys', 'hotkey-copy'],
+  terminalScheme: ['appearance', 'scheme-list'],
+  recentSchemes: ['appearance', 'scheme-list'],
+  customSchemes: ['appearance', 'scheme-edit'],
 };
 
 // Menu is the tab list of the sections: the selection follows the focus.
@@ -43,13 +53,13 @@ function Menu({ sections, section, onSelect, horizontal }) {
 
   return html`<div class="settings-nav" data-testid="settings-nav" role="tablist" aria-label=${t('settings.sections')}
     aria-orientation=${horizontal ? 'horizontal' : 'vertical'}>
-    ${sections.map(([id, label]) => html`
+    ${sections.map(([id, label, icon]) => html`
       <button type="button" role="tab" class="settings-tab" key=${id} id=${`settings-tab-${id}`} data-testid=${`settings-tab-${id}`}
         aria-selected=${String(section === id)} aria-controls=${`settings-panel-${id}`} tabindex=${section === id ? 0 : -1}
         data-autofocus=${section === id ? true : undefined} onClick=${(e) => {
           e.currentTarget.focus(); // not every web view does that on a click
           onSelect(id);
-        }} onKeyDown=${onKeyDown}>${t(label)}</button>`)}
+        }} onKeyDown=${onKeyDown}><${Icon} name=${icon} />${t(label)}</button>`)}
   </div>`;
 }
 
@@ -200,8 +210,12 @@ export function SettingsDialog({ c, state, dialog }) {
   // a phone has no hotkeys to change
   const sections = platform === 'android' ? SECTIONS.filter(([id]) => id !== 'hotkeys') : SECTIONS;
   const [section, setSection] = useState(() => (sections.some(([id]) => id === dialog.section) ? dialog.section : 'general'));
+  // the appearance section loads its schemes when it is first shown
+  const seen = useRef(false);
+  seen.current ||= section === 'appearance';
   const [fonts, setFonts] = useState(null);
   const [failure, setFailure] = useState('');
+  const [editor, setEditor] = useState(null); // { scheme or theme, isNew }
   const [refused, setRefused] = useState(null); // { field } of the last save
   const [busy, setBusy] = useState(false);
   // a save waits for its font, and the dialog may be closed meanwhile
@@ -241,6 +255,29 @@ export function SettingsDialog({ c, state, dialog }) {
       <span>${label}</span>
     </label>`;
 
+  // what an editor gives back goes into the form, and is selected
+  const keep = (field, chosen) => (entry) => {
+    const list = form[field];
+    set(field, list.some((x) => x.id === entry.id)
+      ? list.map((x) => (x.id === entry.id ? entry : x)) : [...list, entry]);
+    set(chosen, entry.id);
+    setEditor(null);
+  };
+
+  // While the file picker is out the settings wait, as for a save: its answer
+  // is for the form as it was. One that comes after they were left is dropped.
+  const picking = async (pick, use) => {
+    setBusy(true);
+    try {
+      const file = await pick();
+      if (open.current) use(file);
+    } catch (err) {
+      if (open.current && err.code !== 'E_CANCELED') c.fail(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const fontOptions = () => {
     // a bundled name stands for the bundled font, whatever is installed
     const list = (fonts ?? []).filter((name) => !BUNDLED_FONTS.includes(name));
@@ -256,6 +293,7 @@ export function SettingsDialog({ c, state, dialog }) {
     setBusy(true);
     // the keys dialog and the session list save these themselves
     const { identities, sidebarWidth, sidebarCollapsed, ...rest } = form;
+    rest.recentSchemes = pushRecent(rest.recentSchemes, rest.terminalScheme);
     for (const n of NUMBERS) rest[n] = Number.isInteger(Number(rest[n])) && rest[n] !== '' ? Number(rest[n]) : -1;
     try {
       await c.saveSettings(rest);
@@ -293,7 +331,7 @@ export function SettingsDialog({ c, state, dialog }) {
   };
 
   return html`
-    <${Modal} testid="dlg-settings" form className="settings" data-section=${section} title=${t('settings.title')}
+    <${Modal} testid="dlg-settings" form className="settings" data-section=${section} title=${t('settings.title')} icon="gear"
       onClose=${c.closeDialog} onSubmit=${save}
       footer=${html`
         ${failure && html`<p class="form-error" id="settings-error" data-testid="form-error" role="alert">${failure}</p>`}
@@ -302,13 +340,7 @@ export function SettingsDialog({ c, state, dialog }) {
       <div class="settings-layout">
         <${Menu} sections=${sections} section=${section} onSelect=${setSection} horizontal=${c.ui.getState().layout === 'phone'} />
         <${Panel} id="general" section=${section} busy=${busy}>
-          <div class="columns">
-            ${select('language', 's-language', t('settings.language'), [['auto', t('settings.auto')], ['en', 'English'], ['uk', 'Українська']])}
-            ${select('theme', 's-theme', t('settings.theme'), [['auto', t('settings.auto')], ...FLAVOURS.map((f) => [f, THEME_NAMES[f]])])}
-          </div>
-          ${number('fontSize', 's-font-size', t('settings.fontSize'))}
-          ${select('fontFamily', 's-font', t('settings.font'), fontOptions(),
-            fonts?.length === 0 ? t('settings.fontNone') : undefined)}
+          ${select('language', 's-language', t('settings.language'), [['auto', t('settings.auto')], ['en', 'English'], ['uk', 'Українська']])}
           ${number('scrollback', 's-scrollback', t('settings.scrollback'))}
           <${Field} id="s-editor" label=${t('settings.editor')} hint=${t('settings.editorHint')}>
             <input id="s-editor" data-testid="s-editor" ...${plain} value=${form.editor} ...${marks('editor')}
@@ -316,6 +348,11 @@ export function SettingsDialog({ c, state, dialog }) {
           <//>
           ${check('programClipboard', 's-program-clipboard', t('settings.programClipboard'))}
           ${state.boot.canUpdate && check('checkUpdates', 's-check-updates', t('settings.checkUpdates'))}
+        <//>
+        <${Panel} id="appearance" section=${section} busy=${busy}>
+          <${Appearance} c=${c} state=${state} form=${form} set=${set} marks=${marks} select=${select} number=${number}
+            fontOptions=${fontOptions()} fontHint=${fonts?.length === 0 ? t('settings.fontNone') : undefined}
+            shown=${seen.current} openEditor=${setEditor} picking=${picking} />
         <//>
         ${platform !== 'android' && html`<${Panel} id="hotkeys" section=${section} busy=${busy}>
           <${Hotkeys} form=${form} set=${set} defaults=${state.boot.defaults} />
@@ -343,5 +380,9 @@ export function SettingsDialog({ c, state, dialog }) {
         <${Panel} id="hosts" section=${section} busy=${busy}><${KnownHosts} c=${c} /><//>
         <${Panel} id="about" section=${section} busy=${busy}><${About} c=${c} boot=${state.boot} /><//>
       </div>
-    <//>`;
+    <//>
+    ${editor?.scheme && html`<${SchemeEditor} c=${c} ...${editor} form=${form}
+      onKeep=${keep('customSchemes', 'terminalScheme')} onClose=${() => setEditor(null)} />`}
+    ${editor?.theme && html`<${ThemeEditor} c=${c} ...${editor} form=${form}
+      onKeep=${keep('customThemes', 'theme')} onClose=${() => setEditor(null)} />`}`;
 }

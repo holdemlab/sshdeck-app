@@ -15,6 +15,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -518,9 +519,20 @@ func TestInvalidBackupContent(t *testing.T) {
 		"tree does not load":     mod(func(p *payload) { p.Sessions = "sessions: [\n" }),
 		"tree does not validate": mod(func(p *payload) { p.Sessions = "sessions:\n  - name: nohost\n" }),
 		"invalid settings":       mod(func(p *payload) { p.Settings["theme"] = "plaid" }),
-		"key name ../x":          mod(func(p *payload) { p.Keys = []payloadKey{{Name: "../x", Private: key}} }),
-		"key name a/b":           mod(func(p *payload) { p.Keys = []payloadKey{{Name: "a/b", Private: key}} }),
-		"not a key":              mod(func(p *payload) { p.Keys = []payloadKey{{Name: "k", Private: "nope"}} }),
+		"bad colour of a custom scheme": mod(func(p *payload) {
+			s := termScheme("user-1")
+			s.Colors["background"] = "red;} body{display:none"
+			p.Settings["customSchemes"] = []app.TermScheme{s}
+		}),
+		"bad colour of a custom theme": mod(func(p *payload) {
+			th := appTheme("user-1")
+			th.Tokens["accent"] = "url(x)"
+			p.Settings["customThemes"] = []app.AppTheme{th}
+		}),
+		"a custom scheme that is not there": mod(func(p *payload) { p.Settings["terminalScheme"] = "user-1" }),
+		"key name ../x":                     mod(func(p *payload) { p.Keys = []payloadKey{{Name: "../x", Private: key}} }),
+		"key name a/b":                      mod(func(p *payload) { p.Keys = []payloadKey{{Name: "a/b", Private: key}} }),
+		"not a key":                         mod(func(p *payload) { p.Keys = []payloadKey{{Name: "k", Private: "nope"}} }),
 		"key too large": mod(func(p *payload) {
 			p.Keys = []payloadKey{{Name: "k", Private: key + strings.Repeat("\n", app.MaxKeyFile)}}
 		}),
@@ -1085,6 +1097,32 @@ func TestBackupWithAnInvalidFont(t *testing.T) {
 	}
 }
 
+func TestBackupCarriesTheLooks(t *testing.T) {
+	t.Parallel()
+	src := newDevice(t, freshDir(t))
+	want := ownLooks()
+	want.Identities = []string{}
+	must(src.svc.SaveSettings(want, "en"))(t)
+	d := newDevice(t, freshDir(t))
+	d.restore(src.export(false), "replace")
+	if got := must(d.svc.Boot("en"))(t).Settings; !reflect.DeepEqual(got, want) {
+		t.Errorf("imported = %+v", got)
+	}
+
+	// a file of an earlier version has none of it: the scheme follows its theme
+	old := plainPayload(t)
+	for _, key := range []string{"terminalScheme", "recentSchemes", "customThemes", "customSchemes"} {
+		delete(old.Settings, key)
+	}
+	old.Settings["theme"] = "mocha"
+	d.restore(sealed(t, old), "replace")
+	got := must(d.svc.Boot("en"))(t).Settings
+	if got.TerminalScheme != "sshdeck-mocha" || got.RecentSchemes == nil || len(got.RecentSchemes) != 0 ||
+		got.CustomThemes == nil || len(got.CustomThemes) != 0 || got.CustomSchemes == nil || len(got.CustomSchemes) != 0 {
+		t.Errorf("after an old backup: %+v", got)
+	}
+}
+
 // --- golden ------------------------------------------------------------------
 
 const goldenBackup = "testdata/backup_v1.sshdeck"
@@ -1116,7 +1154,7 @@ func TestBackupGoldenV1(t *testing.T) {
 	if s, ok := d.config().Find("lab/web"); !ok || s.Host != "web.golden.example" || s.Identity != d.path("keys", "golden") {
 		t.Errorf("lab/web = %+v", s)
 	}
-	if got := must(d.svc.Boot("en"))(t).Settings; got.Theme != "latte" || got.FontSize != 18 || got.FontFamily != "" {
+	if got := must(d.svc.Boot("en"))(t).Settings; got.Theme != "latte" || got.FontSize != 18 || got.FontFamily != "" || got.TerminalScheme != "sshdeck-latte" {
 		t.Errorf("settings = %+v", got)
 	}
 	if got := names(must(d.svc.Keys())(t)); !slices.Equal(got, []string{"golden"}) {

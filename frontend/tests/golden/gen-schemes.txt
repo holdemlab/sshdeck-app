@@ -1,0 +1,5 @@
+export default [
+["amber-paper","amber Paper",0,"fff8e0332211332211fff8e0aabbcc------0087bd11111122222219cb00cecb000d73cccb1ed10dcdcddddddd767676f2201f23fd00fffd001a8ffffd28ff14ffffffffff"],
+["twin-one","Twin One",1,"101112e0e1e200ffaa101112202122303132404142c0c000c0c001c0c002c0c003c0c004c0c005c0c006c0c007c0c008c0c009c0c00ac0c00bc0c00cc0c00dc0c00ec0c00f"],
+["twin-one-2","Twin-One",1,"000000ddddddcccccc111111dddddd0000000087bd000000cc040319cb00cecb000d73cccb1ed10dcdcddddddd767676f2201f23fd00fffd001a8ffffd28ff14ffffffffff"]
+];

@@ -107,7 +107,7 @@ export function TreeView({ c, state, ui }) {
         const key = folder ? `f:${node.path.join('/')}` : `s:${node.id}`;
         const open = folder && (filtering || !node.collapsed);
         const selected = !folder && activeTab?.configId === node.id;
-        const color = markColor(node.color, ui.flavour);
+        const color = markColor(node.color, ui.palette);
         return html`
           <div class=${`row ${folder ? 'row-folder' : 'row-session'} ${selected ? 'selected' : ''}`} key=${key}
             role="treeitem" tabindex=${i === 0 ? 0 : -1} aria-level=${row.depth + 1}

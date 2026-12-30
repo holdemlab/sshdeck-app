@@ -31,7 +31,7 @@ export function Text({ name, label, bind, error, hint, help, onHelp, list, ...at
 
 // Color is the colour mark of a session or a folder.
 export function Color({ c, bind, form }) {
-  const color = markColor(form.color, c.ui.getState().flavour);
+  const color = markColor(form.color, c.ui.getState().palette);
   return html`
     <${Field} id="f-color" label=${t('form.color')}>
       <div class="input-row">

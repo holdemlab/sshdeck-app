@@ -200,7 +200,7 @@ export async function load(page, url) {
 }
 
 // openSettings opens the dialog, at its first section unless another is named:
-// general, connection, security, hosts or about.
+// general, appearance, hotkeys, connection, security, hosts or about.
 export async function openSettings(page, section) {
   await sidebar(page);
   await page.getByTestId('btn-settings').click();

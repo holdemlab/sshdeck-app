@@ -40,13 +40,48 @@ export const palettes = {
   },
 };
 
-export function resolveTheme(setting, prefersDark) {
-  if (setting === 'auto') return prefersDark ? 'mocha' : 'latte';
-  return setting;
+// isDark tells a background on which light text is read.
+export const isDark = (hex) => [0.2126, 0.7152, 0.0722]
+  .reduce((sum, share, i) => sum + share * parseInt(hex.slice(1 + 2 * i, 3 + 2 * i), 16), 0) / 255 < 0.5;
+
+// What a theme of the user sets, and the palette colour each one is.
+export const TOKENS = ['bgPrimary', 'bgSecondary', 'surface', 'textPrimary', 'textMuted', 'accent', 'border',
+  'success', 'warning', 'error'];
+const TOKEN_COLOURS = ['base', 'mantle', 'surface0', 'text', 'subtext0', 'mauve', 'surface1', 'green', 'yellow', 'red'];
+
+export function tokensOf(flavour) {
+  return Object.fromEntries(TOKENS.map((token, i) => [token, palettes[flavour][TOKEN_COLOURS[i]]]));
 }
 
-export function cssVars(flavour) {
-  return Object.fromEntries(Object.entries(palettes[flavour]).map(([name, value]) => [`--${name}`, value]));
+// themePalette is all the colours of a theme of the user: its ten, six between
+// them and the accents of the flavour it was made from.
+export function themePalette({ base, tokens }) {
+  const own = Object.fromEntries(TOKEN_COLOURS.map((name, i) => [name, tokens[TOKENS[i]]]));
+  const muted = (share) => mix(own.subtext0, own.surface1, share);
+  const beyond = (i) => {
+    const [from, to] = [own.base, own.mantle].map((c) => parseInt(c.slice(i, i + 2), 16));
+    return Math.min(255, Math.max(0, 2 * to - from)).toString(16).padStart(2, '0');
+  };
+  return {
+    ...palettes[base], ...own,
+    surface2: muted(0.2), overlay0: muted(0.4), overlay1: muted(0.6), overlay2: muted(0.8),
+    subtext1: mix(own.text, own.subtext0, 0.5),
+    crust: `#${[1, 3, 5].map(beyond).join('')}`,
+  };
+}
+
+// resolveTheme is the theme a setting stands for. "auto", and an id that is not
+// there, are the flavour of the system.
+export function resolveTheme(setting, prefersDark, customThemes = []) {
+  const own = customThemes.find((x) => x.id === setting);
+  const fallback = prefersDark ? 'mocha' : 'latte';
+  const id = own || FLAVOURS.includes(setting) ? setting : fallback;
+  const palette = own ? themePalette(own) : palettes[id];
+  return { id, palette, dark: isDark(palette.base) };
+}
+
+export function cssVars(palette) {
+  return Object.fromEntries(Object.entries(palette).map(([name, value]) => [`--${name}`, value]));
 }
 
 // The terminal's built-in fonts: the first installed one is used.
@@ -81,50 +116,16 @@ export function loadFont(name, fonts = globalThis.document?.fonts) {
   return Promise.race([loaded, late]).finally(() => clearTimeout(timer));
 }
 
-export function xtermTheme(flavour) {
-  const p = palettes[flavour];
-  const light = flavour === 'latte';
-  const colours = { red: p.red, green: p.green, yellow: p.yellow, blue: p.blue, magenta: p.pink, cyan: p.teal };
-  const theme = {
-    background: p.base,
-    foreground: p.text,
-    cursor: p.rosewater,
-    cursorAccent: p.base,
-    selectionBackground: `${p.overlay2}66`,
-    black: light ? p.subtext1 : p.surface1,
-    white: light ? p.surface2 : p.subtext1,
-    brightBlack: light ? p.subtext0 : p.surface2,
-    brightWhite: light ? p.surface1 : p.subtext0,
-  };
-  for (const [name, value] of Object.entries(colours)) {
-    theme[name] = value;
-    theme[`bright${name[0].toUpperCase()}${name.slice(1)}`] = value;
-  }
-  return theme;
-}
-
 const ALIASES = { subtext: 'subtext0', overlay: 'overlay1', surface: 'surface2' };
 
 // mix puts share of one #rrggbb colour into another.
-const mix = (colour, into, share) => '#' + [1, 3, 5].map((i) => {
+export const mix = (colour, into, share) => '#' + [1, 3, 5].map((i) => {
   const [a, b] = [colour, into].map((c) => parseInt(c.slice(i, i + 2), 16));
   return Math.round(a * share + b * (1 - share)).toString(16).padStart(2, '0');
 }).join('');
 
-// searchColours marks the matches of the search, the shown one apart.
-export function searchColours(flavour) {
-  const p = palettes[flavour];
-  return {
-    matchBackground: p.surface1,
-    matchOverviewRuler: p.overlay1,
-    activeMatchBackground: mix(p.peach, p.base, 0.4),
-    activeMatchBorder: p.peach,
-    activeMatchColorOverviewRuler: p.peach,
-  };
-}
-
-export function markColor(name, flavour) {
+export function markColor(name, palette) {
   if (!name || name === 'none') return '';
   if (/^#[0-9a-f]{6}$/i.test(name)) return name;
-  return palettes[flavour][ALIASES[name] ?? name] ?? '';
+  return palette[ALIASES[name] ?? name] ?? '';
 }

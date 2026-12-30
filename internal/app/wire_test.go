@@ -38,7 +38,9 @@ func TestJSONFieldNames(t *testing.T) {
 		v    any
 		keys string
 	}{
-		"Settings":      {app.Settings{}, "language theme fontSize scrollback connectTimeout keepalive useAgent rememberPasswords identities shell fontFamily sidebarWidth sidebarCollapsed hotkeys wheelZoom checkUpdates programClipboard editor"},
+		"Settings":      {app.Settings{}, "language theme fontSize scrollback connectTimeout keepalive useAgent rememberPasswords identities shell fontFamily sidebarWidth sidebarCollapsed hotkeys wheelZoom checkUpdates programClipboard editor terminalScheme recentSchemes customThemes customSchemes"},
+		"AppTheme":      {app.AppTheme{}, "id name base tokens"},
+		"TermScheme":    {app.TermScheme{}, "id name category colors"},
 		"SettingsState": {app.SettingsState{}, "settings language"},
 		"Boot":          {app.Boot{}, "platform version developer projectUrl settings language tree sessions localShell canPickFile canUpdate importOffer warnings defaults"},
 		"Defaults":      {app.Defaults{}, "user port jump identity color"},
@@ -55,6 +57,8 @@ func TestJSONFieldNames(t *testing.T) {
 		"ExportResult":  {app.ExportResult{}, "name saved fetch keys externalKeys"},
 		"BackupFile":    {app.BackupFile{}, "name size"},
 		"BackupPreview": {app.BackupPreview{}, "created platform app folders sessions knownHosts keys missingKeys externalKeys"},
+		"SchemeFile":    {app.SchemeFile{}, "name text"},
+		"SavedFile":     {app.SavedFile{}, "name saved fetch"},
 		"UpdateInfo":    {app.UpdateInfo{}, "available version inPlace package"},
 		"ImportResult":  {app.ImportResult{}, "sessions renamed knownHosts hostConflicts keys missingKeys jumpFromDevice"},
 
@@ -93,6 +97,7 @@ func TestExportedMethodSet(t *testing.T) {
 		FindFiles CancelFindFiles ListFolders
 		TmuxHistory
 		OpenEditor
+		ImportSchemeFile ExportScheme
 		OpenProject CheckUpdate AutoCheckUpdate InstallUpdate OpenRelease
 		ServiceShutdown`)
 	typ := reflect.TypeOf(&app.Service{})

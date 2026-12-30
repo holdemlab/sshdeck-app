@@ -118,7 +118,7 @@ async function expectGuide(page, info, title = 'User guide') {
 const BACK = (page) => page.evaluate(() => window.sshdeckBack());
 
 test('the guide opens over the About section and every way out returns to its button', async ({ page }, info) => {
-  await openSettings(page);
+  await openSettings(page, 'appearance');
   await id(page, 's-font-size').fill('19');
   await settingsSection(page, 'about');
   for (const closeIt of [...CLOSERS, BACK]) {
@@ -129,7 +129,7 @@ test('the guide opens over the About section and every way out returns to its bu
     await expect(id(page, 'about-guide')).toBeFocused();
     await expect(id(page, 'dlg-settings')).toHaveAttribute('data-section', 'about');
   }
-  await settingsSection(page, 'general');
+  await settingsSection(page, 'appearance');
   await expect(id(page, 's-font-size')).toHaveValue('19');
 });
 

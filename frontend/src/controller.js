@@ -10,6 +10,7 @@ import { actionOf } from './hotkeys.js';
 import { openMenuAt } from './components/Menu.js';
 import { cutLength, logText } from './termtext.js';
 import { cssVars, loadFont, resolveTheme } from './theme.js';
+import { AUTO, loadSchemes, resolveScheme, xtermTheme } from './schemes.js';
 import { readClipboard, tooLongForGTK, writeClipboard } from './clipboard.js';
 import { osc52Text } from './osc52.js';
 import { createLatest } from './queue.js';
@@ -31,12 +32,15 @@ export function createController(api, { win = window, doc = document } = {}) {
   const dark = win.matchMedia('(prefers-color-scheme: dark)');
   const coarse = win.matchMedia('(pointer: coarse)');
   const layoutOf = () => (win.innerWidth < PHONE_WIDTH ? 'phone' : 'desktop');
+  const system = resolveTheme('auto', dark.matches); // before the settings are known
   // What only the views care about.
   const ui = createStore((s, change) => ({ ...s, ...change }), {
     layout: layoutOf(),
     width: win.innerWidth,
     touch: coarse.matches,
-    flavour: resolveTheme('auto', dark.matches),
+    theme: system.id,
+    palette: system.palette,
+    scheme: resolveScheme(AUTO, { prefersDark: dark.matches }),
     lang: String(navigator.language).toLowerCase().startsWith('uk') ? 'uk' : 'en',
     connecting: {}, // configId → true while a connect call runs
     menu: null,
@@ -58,6 +62,7 @@ export function createController(api, { win = window, doc = document } = {}) {
   let resumedAt = 0;
   let pasting = false;
   let terminalFont = ''; // the family the terminals use: loaded, or none
+  let builtin = null; // the colour schemes, once a terminal needs the collection
   let fontTurn = 0; // the newest start or save that loads a font
   let sizeTimer = 0; // a font size that is not saved yet
   let wheeled = 0; // when the wheel last changed the size
@@ -619,28 +624,48 @@ export function createController(api, { win = window, doc = document } = {}) {
   function appearance() {
     const settings = store.getState().boot?.settings;
     const lang = store.getState().boot?.language ?? ui.getState().lang;
-    const flavour = resolveTheme(settings?.theme ?? 'auto', dark.matches);
+    const theme = resolveTheme(settings?.theme ?? 'auto', dark.matches, settings?.customThemes);
+    const scheme = resolveScheme(settings?.terminalScheme ?? AUTO,
+      { custom: settings?.customSchemes, builtin, prefersDark: dark.matches });
     setLanguage(lang);
     doc.documentElement.lang = lang;
-    doc.documentElement.style.colorScheme = flavour === 'latte' ? 'light' : 'dark';
-    for (const [name, value] of Object.entries(cssVars(flavour))) doc.documentElement.style.setProperty(name, value);
+    doc.documentElement.style.colorScheme = theme.dark ? 'dark' : 'light';
+    for (const [name, value] of Object.entries(cssVars(theme.palette))) doc.documentElement.style.setProperty(name, value);
     if (settings) terminals.configure({
-      fontSize: settings.fontSize, fontFamily: terminalFont, scrollback: settings.scrollback, flavour,
+      fontSize: settings.fontSize, fontFamily: terminalFont, scrollback: settings.scrollback,
+      theme: xtermTheme(scheme.colors),
     });
     // the status bar of a phone needs dark icons on the light theme
-    if (store.getState().boot) api.setStatusBar(flavour === 'latte').catch(() => {});
-    ui.dispatch({ flavour, lang });
+    if (store.getState().boot) api.setStatusBar(!theme.dark).catch(() => {});
+    ui.dispatch({ theme: theme.id, palette: theme.palette, lang, scheme });
   }
 
-  // useFont loads the font of the settings before anything is measured with
-  // it. It returns null when a newer call has taken over meanwhile, else the
-  // report of a failure, to show once the language is applied.
-  async function useFont(name) {
+  // useScheme has a scheme of the collection ready before a terminal takes it,
+  // and answers false when the collection does not arrive.
+  async function useScheme(id = AUTO) {
+    // the others are known without it
+    if (builtin || /^(auto$|sshdeck-|user-)/.test(id)) return true;
+    try {
+      builtin = await loadSchemes();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  // useLook loads the font and the colour scheme of the settings before
+  // anything is measured or painted with them. It returns null when a newer
+  // call has taken over meanwhile, else the report of a failure, to show once
+  // the language is applied.
+  async function useLook({ fontFamily: name, terminalScheme }) {
     const turn = ++fontTurn;
-    const ok = await loadFont(name);
+    const [ok, loaded] = await Promise.all([loadFont(name), useScheme(terminalScheme)]);
     if (turn !== fontTurn) return null;
     terminalFont = ok ? name : '';
-    return () => { if (!ok) toast('error', t('settings.fontFailed', name)); };
+    return () => {
+      if (!ok) toast('error', t('settings.fontFailed', name));
+      if (!loaded) toast('error', t('scheme.loadFailed'));
+    };
   }
 
   // inTurn runs the writes one after another: the last choice stays.
@@ -678,7 +703,7 @@ export function createController(api, { win = window, doc = document } = {}) {
     });
     // Saved: the page knows at once, only the terminals wait for the font.
     dispatch({ type: 'settings', settings: saved.settings, language: saved.language });
-    const report = await useFont(saved.settings.fontFamily);
+    const report = await useLook(saved.settings);
     if (!report) return; // a newer save applies its own
     appearance();
     report();
@@ -752,7 +777,7 @@ export function createController(api, { win = window, doc = document } = {}) {
       // At the start no size may be sent before the font is known. Later (after
       // an import) the snapshot would be stale after the wait: it goes first.
       const first = !store.getState().boot;
-      const font = useFont(snapshot.settings.fontFamily);
+      const font = useLook(snapshot.settings);
       let report = first ? await font : null;
       dispatch({ type: 'boot', boot: snapshot });
       appearance();

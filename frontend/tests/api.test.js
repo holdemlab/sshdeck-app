@@ -10,7 +10,7 @@ const METHODS = ['Boot', 'SaveSettings', 'ForgetSecrets', 'Tree', 'SaveSession',
   'ExportBackup', 'OpenBackup', 'UnlockBackup', 'ImportBackup', 'CloseBackup', 'Fonts',
   'OpenProject', 'CheckUpdate', 'InstallUpdate', 'OpenRelease', 'ClearOutput', 'SaveLog',
   'AutoCheckUpdate', 'FindFiles', 'CancelFindFiles',
-  'ListFolders', 'TmuxHistory', 'OpenEditor'];
+  'ListFolders', 'TmuxHistory', 'OpenEditor', 'ImportSchemeFile', 'ExportScheme'];
 const camel = (n) => n[0].toLowerCase() + n.slice(1);
 
 test('names', () => {
@@ -29,7 +29,7 @@ test('every bound method is called by its Go name with the arguments unchanged',
     assert.equal(args[0], arg);
     assert.deepEqual(args.slice(1), [2, false]);
   }
-  assert.equal(calls.length, 59);
+  assert.equal(calls.length, 61);
   await api.setStatusBar(true);
   assert.deepEqual(calls.at(-1), [`${SERVICE}.SetStatusBar`, true]);
   await api.sessions();

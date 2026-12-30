@@ -59,7 +59,7 @@ test('an address that cannot be opened is reported, and About stays', async ({ p
 });
 
 test('About saves nothing and loses nothing', async ({ page }) => {
-  await openSettings(page);
+  await openSettings(page, 'appearance');
   await id(page, 's-font-size').fill('19');
   const made = calls(page);
   await settingsSection(page, 'about');
@@ -70,12 +70,12 @@ test('About saves nothing and loses nothing', async ({ page }) => {
   await expect(id(page, 'dlg-help')).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(id(page, 'dlg-help')).toHaveCount(0);
-  await settingsSection(page, 'general');
+  await settingsSection(page, 'appearance');
   await expect(id(page, 's-font-size')).toHaveValue('19');
   await id(page, 'dlg-settings').getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(id(page, 'dlg-settings')).toHaveCount(0);
   expect(made).not.toContain('SaveSettings');
-  await openSettings(page);
+  await openSettings(page, 'appearance');
   await expect(id(page, 's-font-size')).toHaveValue('14');
 });
 

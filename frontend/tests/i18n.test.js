@@ -22,6 +22,27 @@ test('fixed strings', () => {
     'backup.jumpFromDevice': ['These sessions had no jump host in the file and now go through the one set on this device: {0}',
       'У файлі ці сесії не мали проміжного хоста, а тут підключаються через той, що заданий на цьому пристрої: {0}'],
     'settings.general': ['General', 'Загальне'],
+    'settings.appearance': ['Appearance', 'Зовнішній вигляд'],
+    'settings.theme': ['Interface theme preset', 'Пресет теми інтерфейсу'],
+    'appearance.theme': ['App theme', 'Тема застосунку'],
+    'appearance.themeHint': ['Sets the colours of the sshdeck interface, apart from the palette of the terminal.', 'Керує кольорами інтерфейсу sshdeck незалежно від палітри термінала.'],
+    'appearance.themeNote': ['The preset {0} applies only to the windows and panels of sshdeck.', 'Пресет {0} застосовується лише до вікон і панелей sshdeck.'],
+    'appearance.scheme': ['Terminal colour scheme', 'Кольорова схема термінала'],
+    'appearance.schemeHint': ['A separate collection of presets based on kitten themes, with a live preview of the ANSI palette.', 'Окрема колекція пресетів на основі kitten themes із живим переглядом ANSI-палітри.'],
+    'scheme.filter': ['Filter', 'Фільтр'],
+    'scheme.filterAll': ['All', 'Усі'],
+    'scheme.filterDark': ['Dark', 'Темні'],
+    'scheme.filterLight': ['Light', 'Світлі'],
+    'scheme.filterRecent': ['Recent', 'Нещодавні'],
+    'scheme.filterCustom': ['Custom', 'Користувацькі'],
+    'scheme.search': ['Search {0} schemes…', 'Пошук серед {0} схем…'],
+    'scheme.list': ['Colour schemes', 'Кольорові схеми'],
+    'scheme.auto': ['Automatic (follows the system)', 'Автоматично (як у системі)'],
+    'scheme.none': ['No schemes found', 'Схем не знайдено'],
+    'scheme.preview': ['Preview of the scheme {0}', 'Перегляд схеми {0}'],
+    'scheme.loadFailed': ['Could not load the colour schemes; the automatic one is used.', 'Не вдалося завантажити кольорові схеми; використано автоматичну.'],
+    'look.light': ['Light', 'Світла'],
+    'look.dark': ['Dark', 'Темна'],
     'settings.connection': ['Connection', 'З’єднання'],
     'settings.security': ['Security', 'Безпека'],
     'settings.knownHosts': ['Known hosts', 'Відомі хости'],
@@ -145,5 +166,28 @@ test('resolveLanguage follows the Go rule', () => {
   for (const [setting, locale, want] of [['auto', 'uk-UA', 'uk'], ['auto', 'UK', 'uk'], ['auto', 'en-GB', 'en'],
     ['auto', '', 'en'], ['en', 'uk', 'en'], ['uk', 'en', 'uk']]) {
     assert.equal(resolveLanguage(setting, locale), want, `${setting} ${locale}`);
+  }
+});
+
+test('the strings of the app themes', () => {
+  for (const [key, en, uk] of [
+    ['theme.customize', 'Customise the theme', 'Налаштувати тему'],
+    ['theme.reset', 'Reset to {0}', 'Скинути до {0}'],
+    ['theme.base', 'Based on {0}', 'На основі {0}'],
+    ['theme.deleteTitle', 'Delete the theme?', 'Видалити тему?'],
+    ['theme.deleteText', 'The theme “{0}” will be removed when you save the settings.',
+      'Тему «{0}» буде видалено після збереження налаштувань.'],
+    ['theme.t.bgPrimary', 'Window background', 'Основне тло вікна'],
+    ['theme.t.bgSecondary', 'Sidebar and tab background', 'Тло бічної панелі та вкладок'],
+    ['theme.t.surface', 'Fields and cards', 'Тло полів і карток'],
+    ['theme.t.textPrimary', 'Text', 'Основний текст'],
+    ['theme.t.textMuted', 'Secondary text', 'Вторинний текст'],
+    ['theme.t.accent', 'Accent', 'Акцентний колір'],
+    ['theme.t.border', 'Borders and dividers', 'Рамки та розділювачі'],
+    ['theme.t.success', 'Success', 'Успіх'],
+    ['theme.t.warning', 'Warning', 'Попередження'],
+    ['theme.t.error', 'Error', 'Помилка'],
+  ]) {
+    assert.deepEqual([messages.en[key], messages.uk[key]], [en, uk], key);
   }
 });

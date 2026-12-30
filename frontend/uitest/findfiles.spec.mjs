@@ -4,7 +4,7 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { test, expect, id, load, open, calls, connect, expectConnected, visible, tabs, activeTab, isPhone } from './fixtures.mjs';
-import { cssVars } from '../src/theme.js';
+import { cssVars, palettes } from '../src/theme.js';
 
 const dialog = (page) => id(page, 'dlg-find');
 const status = (page) => id(page, 'ff-status');
@@ -384,7 +384,7 @@ test('on a desktop: 720 pixels, two equal columns, the colours of each theme', a
   await expect(id(page, 'form-error')).toBeVisible();
   const colour = (testid, up) => id(page, testid).evaluate((el, sel) => getComputedStyle(sel ? el.closest(sel) : el).color, up);
   for (const flavour of ['latte', 'frappe', 'macchiato', 'mocha']) {
-    const vars = cssVars(flavour);
+    const vars = cssVars(palettes[flavour]);
     await page.evaluate((v) => { // as the page applies a theme
       for (const [property, value] of Object.entries(v)) document.documentElement.style.setProperty(property, value);
     }, vars);

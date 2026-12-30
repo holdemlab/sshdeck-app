@@ -36,7 +36,7 @@ function actions(c, tab, ui) {
   ].filter(Boolean);
 }
 
-function Tab({ c, tab, active, flavour }) {
+function Tab({ c, tab, active, palette }) {
   const ref = useRef(null);
   useEffect(() => {
     if (active) ref.current.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -47,7 +47,7 @@ function Tab({ c, tab, active, flavour }) {
     <div class=${`tab ${active ? 'active' : ''}`} ref=${ref} role="tab" tabindex="0" aria-selected=${String(active)}
       data-testid="tab" data-id=${tab.id} data-state=${state} data-active=${String(active)}
       data-needs-input=${String(tab.needsInput)} title=${`${tab.name} — ${label}`}
-      style=${{ '--mark': markColor(tab.color, flavour) || 'transparent' }}
+      style=${{ '--mark': markColor(tab.color, palette) || 'transparent' }}
       onClick=${() => c.activate(tab.id)}
       onAuxClick=${(e) => { if (e.button === 1) c.closeTab(tab.id); }}
       onKeyDown=${(e) => {
@@ -77,7 +77,7 @@ export function TabBar({ c, state, ui }) {
         ${state.tabs.some((x) => x.needsInput) && html`<span class="badge"></span>`}
       </button>`}
       <div class="tabs" role="tablist" data-testid="tabs">
-        ${state.tabs.map((tab) => html`<${Tab} key=${tab.id} c=${c} tab=${tab} active=${tab.id === state.active} flavour=${ui.flavour} />`)}
+        ${state.tabs.map((tab) => html`<${Tab} key=${tab.id} c=${c} tab=${tab} active=${tab.id === state.active} palette=${ui.palette} />`)}
         ${phone && state.tabs.length === 0 && html`<span class="brand"><span class="brand-mark">>_</span>sshdeck</span>`}
       </div>
       ${list.length > 0 && (phone

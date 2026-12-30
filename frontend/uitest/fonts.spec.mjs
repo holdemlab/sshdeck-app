@@ -20,7 +20,7 @@ async function preset(page, url, fontFamily) {
 }
 
 async function choose(page, name) {
-  await openSettings(page);
+  await openSettings(page, 'appearance');
   await id(page, 's-font').selectOption(name);
   await id(page, 'settings-save').click();
 }
@@ -109,13 +109,13 @@ test.describe('with installed fonts', () => {
 });
 
 test('without a list of fonts the built-in ones are offered', async ({ page, app }) => {
-  await openSettings(page);
+  await openSettings(page, 'appearance');
   await expect(id(page, 'dlg-settings')).toContainText('Only the built-in fonts are available on this device.');
   expect(await options(page)).toEqual([DEFAULT, ...named(...BUNDLED)]);
 
   // a built-in font is never missing
   await preset(page, app.url, 'Source Code Pro');
-  await openSettings(page);
+  await openSettings(page, 'appearance');
   await expect(id(page, 's-font')).toHaveValue('Source Code Pro');
   expect(await options(page)).toEqual([DEFAULT, ...named(...BUNDLED)]);
 });
@@ -198,7 +198,7 @@ test('a font that cannot be loaded does not stand in the way', async ({ page }) 
   await type(page, 'still-typing');
   await expectBuffer(page, n, 'still-typing');
   expect((await stored(page)).fontFamily).toBe('Fira Code');
-  await openSettings(page);
+  await openSettings(page, 'appearance');
   await expect(id(page, 's-font')).toHaveValue('Fira Code');
 
   await page.reload();

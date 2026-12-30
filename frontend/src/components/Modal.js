@@ -7,7 +7,7 @@ const FOCUSABLE = 'input:not([disabled]), select:not([disabled]), textarea:not([
 
 // Modal is a dialog: centred on the desktop, a sheet or a full screen on a
 // phone. It keeps the keyboard focus inside and gives it back on close.
-export function Modal({ testid, title, onClose, footer, form = false, onSubmit, children, className = '', ...attrs }) {
+export function Modal({ testid, title, icon, onClose, footer, form = false, onSubmit, children, className = '', ...attrs }) {
   const box = useRef(null);
 
   // At once, not after the next paint: Escape is heard only inside the dialog.
@@ -38,7 +38,7 @@ export function Modal({ testid, title, onClose, footer, form = false, onSubmit, 
       // takes the focus now
       e.preventDefault();
       e.stopPropagation();
-      onClose();
+      if (!e.repeat) onClose(); // a held key closes one window only
       return;
     }
     if (e.key !== 'Tab') return;
@@ -57,7 +57,7 @@ export function Modal({ testid, title, onClose, footer, form = false, onSubmit, 
 
   const content = html`
     <header class="modal-header">
-      <h2 id=${`${testid}-title`}>${title}</h2>
+      <h2 id=${`${testid}-title`}>${icon && html`<${Icon} name=${icon} />`}${title}</h2>
       <button type="button" class="icon-btn" aria-label=${t('common.close')} title=${t('common.close')} onClick=${onClose}>
         <${Icon} name="close" />
       </button>

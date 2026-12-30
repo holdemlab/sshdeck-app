@@ -6,7 +6,8 @@ import { SearchAddon } from '@xterm/addon-search';
 import { createStream, cutAt } from './stream.js';
 import { isReport } from './keys.js';
 import { createLatest, createWriteQueue } from './queue.js';
-import { FONT, fontStack, xtermTheme } from './theme.js';
+import { FONT, fontStack } from './theme.js';
+import { AUTO, resolveScheme, xtermTheme } from './schemes.js';
 
 // Modes a full-screen program of a lost connection may have left on: a partial
 // escape sequence, the alternate screen (?1047 keeps the cursor, ?1049 would
@@ -17,7 +18,10 @@ const NEW_CONNECTION = '\x18\x1b[?1047l\x1b[!p\x1b[?9l\x1b[?1000l\x1b[?1002l\x1b
 
 export function createTerminals({ api, onInput, onKey, onPointer, onWheel, onCopy, onClipboard, onError }) {
   const entries = new Map();
-  let options = { fontSize: 14, fontFamily: FONT, scrollback: 5000, theme: xtermTheme('mocha') };
+  let options = {
+    fontSize: 14, fontFamily: FONT, scrollback: 5000,
+    theme: xtermTheme(resolveScheme(AUTO, { prefersDark: true }).colors),
+  };
 
   function ensure(id) {
     let entry = entries.get(id);
@@ -188,8 +192,8 @@ export function createTerminals({ api, onInput, onKey, onPointer, onWheel, onCop
       entry.term.write('', () => entry.term.reset());
     },
 
-    configure({ fontSize, fontFamily, scrollback, flavour }) {
-      options = { fontSize, fontFamily: fontStack(fontFamily), scrollback, theme: xtermTheme(flavour) };
+    configure({ fontSize, fontFamily, scrollback, theme }) {
+      options = { fontSize, fontFamily: fontStack(fontFamily), scrollback, theme };
       for (const entry of entries.values()) {
         Object.assign(entry.term.options, options);
         refit(entry);

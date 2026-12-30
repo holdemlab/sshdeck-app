@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as theme from '../src/theme.js';
 
-const { FLAVOURS, palettes, resolveTheme, cssVars, xtermTheme, markColor } = theme;
+const { FLAVOURS, palettes, resolveTheme, cssVars, markColor } = theme;
 // The font list of the terminal before there was a setting.
 const FONT = '"JetBrains Mono", "Fira Code", "DejaVu Sans Mono", "Noto Sans Mono", "Roboto Mono", monospace';
 
@@ -18,29 +18,69 @@ test('palettes match the golden file byte for byte', () => {
   for (const f of FLAVOURS) assert.equal(Object.keys(palettes[f]).length, 26, f);
 });
 
-test('cssVars', () => {
+const TOKENS = ['bgPrimary', 'bgSecondary', 'surface', 'textPrimary', 'textMuted', 'accent', 'border',
+  'success', 'warning', 'error'];
+// the palette colour each token of a theme stands for, in the order of TOKENS
+const TOKEN_COLOURS = ['base', 'mantle', 'surface0', 'text', 'subtext0', 'mauve', 'surface1', 'green', 'yellow', 'red'];
+// a theme of the user's own, with numbers that make the computed colours easy
+// to follow
+const OWN = {
+  bgPrimary: '#804010', bgSecondary: '#c03004', surface: '#111111', textPrimary: '#c8c8c8', textMuted: '#646464',
+  accent: '#222222', border: '#000000', success: '#333333', warning: '#444444', error: '#555555',
+};
+
+test('tokensOf gives the ten tokens of a flavour', () => {
+  assert.deepEqual(theme.TOKENS, TOKENS);
   for (const f of FLAVOURS) {
-    assert.deepEqual(cssVars(f), Object.fromEntries(Object.entries(palettes[f]).map(([n, v]) => [`--${n}`, v])));
+    assert.deepEqual(theme.tokensOf(f), Object.fromEntries(TOKENS.map((t, i) => [t, palettes[f][TOKEN_COLOURS[i]]])), f);
+  }
+});
+
+test('themePalette takes ten colours from the tokens, computes six and borrows ten from the base', () => {
+  for (const base of FLAVOURS) {
+    const b = palettes[base];
+    assert.deepEqual(theme.themePalette({ base, tokens: OWN }), {
+      base: '#804010', mantle: '#c03004', surface0: '#111111', text: '#c8c8c8', subtext0: '#646464',
+      mauve: '#222222', surface1: '#000000', green: '#333333', yellow: '#444444', red: '#555555',
+      // the muted text over the border: 20, 40, 60 and 80 per cent
+      surface2: '#141414', overlay0: '#282828', overlay1: '#3c3c3c', overlay2: '#505050',
+      subtext1: '#969696', // half way between the two texts
+      crust: '#ff2000', // as far past the sidebar as that is from the window, kept within a byte
+      rosewater: b.rosewater, flamingo: b.flamingo, pink: b.pink, maroon: b.maroon, peach: b.peach,
+      teal: b.teal, sky: b.sky, sapphire: b.sapphire, blue: b.blue, lavender: b.lavender,
+    }, base);
+  }
+});
+
+test('isDark weighs the channels and halves the range', () => {
+  for (const [hex, dark] of [['#000000', true], ['#ffffff', false], ['#ff0000', true], ['#00ff00', false],
+    ['#0000ff', true], ['#7f7f7f', true], ['#808080', false]]) {
+    assert.equal(theme.isDark(hex), dark, hex);
+  }
+  for (const f of FLAVOURS) assert.equal(theme.isDark(palettes[f].base), f !== 'latte', f);
+});
+
+test('cssVars', () => {
+  for (const p of [...Object.values(palettes), theme.themePalette({ base: 'mocha', tokens: OWN })]) {
+    assert.deepEqual(cssVars(p), Object.fromEntries(Object.entries(p).map(([n, v]) => [`--${n}`, v])));
   }
 });
 
 test('resolveTheme', () => {
-  assert.equal(resolveTheme('auto', true), 'mocha');
-  assert.equal(resolveTheme('auto', false), 'latte');
-  for (const f of FLAVOURS) assert.equal(resolveTheme(f, true), f);
-});
-
-test('xtermTheme', () => {
-  for (const f of FLAVOURS) {
-    const p = palettes[f];
-    const [black, white, brightBlack, brightWhite] = f === 'latte'
-      ? [p.subtext1, p.surface2, p.subtext0, p.surface1] : [p.surface1, p.subtext1, p.surface2, p.subtext0];
-    const colours = { red: p.red, green: p.green, yellow: p.yellow, blue: p.blue, magenta: p.pink, cyan: p.teal };
-    const want = { background: p.base, foreground: p.text, cursor: p.rosewater, cursorAccent: p.base,
-      selectionBackground: `${p.overlay2}66`, black, white, brightBlack, brightWhite, ...colours };
-    for (const [n, v] of Object.entries(colours)) want['bright' + n[0].toUpperCase() + n.slice(1)] = v;
-    const got = xtermTheme(f);
-    for (const [k, v] of Object.entries(want)) assert.equal(got[k], v, `${f} ${k}`);
+  const of = (id) => ({ id, palette: palettes[id], dark: id !== 'latte' });
+  // light by its window, whatever it was made from
+  const own = { id: 'user-2', name: 'Paper', base: 'mocha', tokens: { ...OWN, bgPrimary: '#fafafa' } };
+  const night = { id: 'user-3', name: 'Night', base: 'latte', tokens: { ...OWN, bgPrimary: '#050505' } };
+  assert.deepEqual(resolveTheme('auto', true), of('mocha'));
+  assert.deepEqual(resolveTheme('auto', false, [own]), of('latte'));
+  for (const f of FLAVOURS) assert.deepEqual(resolveTheme(f, true, [own]), of(f));
+  assert.deepEqual(resolveTheme('user-2', true, [night, own]),
+    { id: 'user-2', palette: theme.themePalette(own), dark: false });
+  assert.deepEqual(resolveTheme('user-3', false, [night, own]),
+    { id: 'user-3', palette: theme.themePalette(night), dark: true });
+  for (const gone of ['user-9', 'plaid', '', 'constructor']) {
+    assert.deepEqual(resolveTheme(gone, true, [own]), of('mocha'), gone);
+    assert.deepEqual(resolveTheme(gone, false), of('latte'), gone);
   }
 });
 
@@ -48,7 +88,11 @@ test('markColor', () => {
   const p = palettes.mocha;
   for (const [name, want] of [['', ''], ['none', ''], ['#123abc', '#123abc'], ['subtext', p.subtext0],
     ['overlay', p.overlay1], ['surface', p.surface2], ['red', p.red], ['text', p.text], ['plaid', '']]) {
-    assert.equal(markColor(name, 'mocha'), want, name);
+    assert.equal(markColor(name, p), want, name);
+  }
+  const own = theme.themePalette({ base: 'mocha', tokens: OWN });
+  for (const [name, want] of [['mauve', '#222222'], ['red', '#555555'], ['surface', '#141414'], ['pink', p.pink]]) {
+    assert.equal(markColor(name, own), want, `own ${name}`);
   }
 });
 
