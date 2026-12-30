@@ -6,7 +6,8 @@ import { test, expect, id, load, connect, visible, tabs, isPhone, sidebar, openS
   closeDrawer } from './fixtures.mjs';
 
 const SECTIONS = {
-  general: ['s-language', 's-theme', 's-font-size', 's-font', 's-scrollback'],
+  general: ['s-language', 's-scrollback', 's-editor', 's-program-clipboard'],
+  appearance: ['s-theme', 's-font', 's-font-size'],
   hotkeys: ['s-wheel-zoom', 'hotkey-copy', 'hotkey-paste', 'hotkey-fontLarger', 'hotkey-fontSmaller', 'hotkey-find', 'hotkeys-reset'],
   connection: ['s-timeout', 's-keepalive', 's-agent', 's-shell'],
   security: ['s-remember', 's-forget-secrets', 's-export', 's-import'],
@@ -56,9 +57,9 @@ const controls = (page, name) => panel(page, name).evaluate((el, known) =>
   [...el.querySelectorAll('[data-testid]')].map((x) => x.dataset.testid).filter((t) => known.includes(t)),
 Object.values(SECTIONS).flat());
 
-for (const [lang, titles] of [['en', ['General', 'Hotkeys', 'Connection', 'Security', 'Known hosts', 'About']],
-  ['uk', ['Загальне', 'Гарячі клавіші', 'З’єднання', 'Безпека', 'Відомі хости', 'Про програму']]]) {
-  test(`${lang}: six sections, each with exactly its own controls`, async ({ page, app }) => {
+for (const [lang, titles] of [['en', ['General', 'Appearance', 'Hotkeys', 'Connection', 'Security', 'Known hosts', 'About']],
+  ['uk', ['Загальне', 'Зовнішній вигляд', 'Гарячі клавіші', 'З’єднання', 'Безпека', 'Відомі хости', 'Про програму']]]) {
+  test(`${lang}: seven sections, each with exactly its own controls`, async ({ page, app }) => {
     await addHosts(app, 1);
     await preset(page, app.url, { language: lang });
     await openSettings(page);
@@ -102,7 +103,8 @@ test('the menu is a tab list worked with the keyboard', async ({ page }, info) =
   }
   await page.evaluate(() => window.addEventListener('keydown', (e) => { window.lastKey = e; }, true));
   const consumed = () => page.evaluate(() => window.lastKey.defaultPrevented);
-  for (const [key, name] of [['ArrowDown', 'hotkeys'], ['ArrowRight', 'connection'], ['ArrowRight', 'security'],
+  for (const [key, name] of [['ArrowDown', 'appearance'], ['ArrowDown', 'hotkeys'], ['ArrowRight', 'connection'],
+    ['ArrowRight', 'security'],
     ['ArrowDown', 'hosts'],
     ['ArrowDown', 'about'], ['ArrowDown', 'general'], ['ArrowUp', 'about'], ['ArrowLeft', 'hosts'], ['Home', 'general'],
     ['End', 'about'], ['ArrowRight', 'general']]) {
@@ -119,11 +121,11 @@ test('the menu is a tab list worked with the keyboard', async ({ page }, info) =
 });
 
 test('edits survive a change of section, and one save keeps them all', async ({ page }) => {
-  await openSettings(page);
+  await openSettings(page, 'appearance');
   await id(page, 's-font-size').fill('18');
   await settingsSection(page, 'connection');
   await id(page, 's-keepalive').fill('45');
-  await settingsSection(page, 'general');
+  await settingsSection(page, 'appearance');
   await expect(id(page, 's-font-size')).toHaveValue('18');
   await settingsSection(page, 'security');
   const made = calls(page);
@@ -131,7 +133,7 @@ test('edits survive a change of section, and one save keeps them all', async ({ 
   await expect(dialog(page)).toHaveCount(0);
   expect(made.filter((m) => m === 'SaveSettings')).toHaveLength(1);
   await page.reload();
-  await openSettings(page);
+  await openSettings(page, 'appearance');
   await expect(id(page, 's-font-size')).toHaveValue('18');
   await settingsSection(page, 'connection');
   await expect(id(page, 's-keepalive')).toHaveValue('45');
@@ -140,7 +142,7 @@ test('edits survive a change of section, and one save keeps them all', async ({ 
 test('a refused value brings up its section and field', async ({ page }) => {
   await openSettings(page);
   for (const [section, field, value, from] of [['connection', 's-keepalive', '99999', 'general'],
-    ['general', 's-scrollback', '5', 'security']]) {
+    ['general', 's-scrollback', '5', 'security'], ['appearance', 's-font-size', '99', 'connection']]) {
     await settingsSection(page, section);
     const good = await id(page, field).inputValue();
     await id(page, field).fill(value);
@@ -156,11 +158,11 @@ test('a refused value brings up its section and field', async ({ page }) => {
     await expect(id(page, field)).not.toHaveAttribute('aria-invalid', 'true');
     await expect(id(page, field)).not.toHaveAttribute('aria-describedby', 'settings-error');
   }
-  expect(await stored(page)).toMatchObject({ keepalive: 30, scrollback: 5000 });
+  expect(await stored(page)).toMatchObject({ keepalive: 30, scrollback: 5000, fontSize: 14 });
 });
 
 test('export and import ask before unsaved changes are lost', async ({ page }) => {
-  await openSettings(page);
+  await openSettings(page, 'appearance');
   await id(page, 's-font-size').fill('19');
   await settingsSection(page, 'security');
   const ask = id(page, 'dlg-confirm');
@@ -172,7 +174,7 @@ test('export and import ask before unsaved changes are lost', async ({ page }) =
     await id(page, 'confirm-cancel').click();
     await expect(ask).toHaveCount(0);
     await expect(id(page, 'dlg-backup')).toHaveCount(0);
-    await settingsSection(page, 'general');
+    await settingsSection(page, 'appearance');
     await expect(id(page, 's-font-size')).toHaveValue('19');
     await settingsSection(page, 'security');
   }
@@ -279,7 +281,7 @@ test.describe('with installed fonts', () => {
     const first = await connect(page, 'lab/hex');
     const second = await connect(page, 'lab/echo');
     const before = await size(page, second);
-    await openSettings(page);
+    await openSettings(page, 'appearance');
     await expect(id(page, 's-font')).toHaveAccessibleName('Terminal font');
     await expect.poll(() => options(page)).toEqual([['', 'Default (monospace)'],
       ...[...BUNDLED, 'Courier New', 'DejaVu Sans Mono', 'Liberation Mono'].map((name) => [name, name])]);
@@ -300,7 +302,7 @@ test.describe('with installed fonts', () => {
 
     await page.reload();
     await expect.poll(() => family(page)).toMatch(/^"Courier New", .*monospace$/);
-    await openSettings(page);
+    await openSettings(page, 'appearance');
     await expect(id(page, 's-font')).toHaveValue('Courier New');
 
     // and back to the built-in list
@@ -315,10 +317,11 @@ test.describe('with installed fonts', () => {
     await preset(page, app.url, { fontFamily: 'Gone Sans Mono' });
     await connect(page, 'lab/hex');
     await expect.poll(() => family(page)).toMatch(/^"Gone Sans Mono", .*monospace$/);
-    await openSettings(page);
+    await openSettings(page, 'appearance');
     await expect(id(page, 's-font')).toHaveValue('Gone Sans Mono');
     await expect.poll(async () => (await options(page)).map((o) => o[1]))
       .toContain('Gone Sans Mono (not installed here)');
+    await settingsSection(page, 'general');
     await id(page, 's-scrollback').fill('4000');
     await id(page, 'settings-save').click();
     await expect(dialog(page)).toHaveCount(0);
@@ -329,7 +332,7 @@ test.describe('with installed fonts', () => {
 
 test('without a list of fonts the dialog says so and keeps the value', async ({ page, app }) => {
   await preset(page, app.url, { fontFamily: 'Gone Sans Mono' });
-  await openSettings(page);
+  await openSettings(page, 'appearance');
   await expect(dialog(page)).toContainText(NO_LIST);
   expect(await options(page)).toEqual([['', 'Default (monospace)'],
     ['Gone Sans Mono', 'Gone Sans Mono (not installed here)'], ...BUNDLED.map((name) => [name, name])]);
@@ -340,7 +343,7 @@ test('without a list of fonts the dialog says so and keeps the value', async ({ 
     ? route.fulfill({ status: 500, body: 'no fonts' }) : route.fallback()));
   await page.reload();
   await sidebar(page);
-  await openSettings(page);
+  await openSettings(page, 'appearance');
   await expect(dialog(page)).toContainText(NO_LIST);
   await expect(id(page, 's-font')).toHaveValue('Gone Sans Mono');
   await expect(id(page, 'toast')).toHaveCount(0);

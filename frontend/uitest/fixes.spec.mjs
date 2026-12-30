@@ -5,7 +5,7 @@ import path from 'node:path';
 import { test, expect, id, row, tabs, visible, load, connect, confirm, openSettings, settingsSection, expectConnected,
   isPhone } from './fixtures.mjs';
 
-const SECTIONS = ['general', 'hotkeys', 'connection', 'security', 'hosts', 'about'];
+const SECTIONS = ['general', 'appearance', 'hotkeys', 'connection', 'security', 'hosts', 'about'];
 const FONT = '"JetBrains Mono", "Fira Code", "DejaVu Sans Mono", "Noto Sans Mono", "Roboto Mono", monospace';
 const stack = (name) => `"sshdeck ${name}", ${FONT}`;
 
@@ -36,7 +36,7 @@ async function release(page, held, end = 'continue') {
 }
 
 async function choose(page, name) {
-  await openSettings(page);
+  await openSettings(page, 'appearance');
   await id(page, 's-font').selectOption(name);
   await id(page, 'settings-save').click();
 }
@@ -81,16 +81,17 @@ test('a session opened while an imported font is on its way keeps its tab', asyn
 // A reopened dialog must not show what an unfinished save has not stored.
 test('settings reopened while a font loads show what was saved', async ({ page, app }) => {
   const held = await holdFonts(page, app.url);
-  await openSettings(page);
+  await openSettings(page, 'appearance');
   await id(page, 's-font').selectOption('Fira Code');
   await id(page, 's-font-size').fill('20');
   await id(page, 'settings-save').click();
   await expect.poll(() => held.length).toBe(2);
   await cancel(page);
 
-  await openSettings(page);
+  await openSettings(page, 'appearance');
   await expect(id(page, 's-font')).toHaveValue('Fira Code');
   await expect(id(page, 's-font-size')).toHaveValue('20');
+  await settingsSection(page, 'general');
   await id(page, 's-scrollback').fill('4000');
   await id(page, 'settings-save').click();
   await expect.poll(() => stored(page)).toMatchObject({ fontFamily: 'Fira Code', fontSize: 20, scrollback: 4000 });
@@ -139,7 +140,7 @@ test('a save overtaken by a newer one changes nothing when its font arrives', as
   await choose(page, 'IBM Plex Mono');
   await expect(id(page, 'dlg-settings')).toHaveCount(0);
   await expect.poll(() => family(page)).toBe(stack('IBM Plex Mono'));
-  await openSettings(page);
+  await openSettings(page, 'appearance');
 
   await release(page, held, 'abort'); // a failure that nobody is to hear of
   // these loads end after those of the older save, which then has run
@@ -181,7 +182,7 @@ test('a clicked tab takes the focus', async ({ page }) => {
 // goes back to the dialog, or Escape is no longer heard. The save itself is
 // held, so that nothing else redraws the page meanwhile.
 test('escape still closes the settings after Enter in a field starts a slow save', async ({ page }) => {
-  await openSettings(page);
+  await openSettings(page, 'appearance');
   const held = [];
   await page.route('**/wails/runtime', (route) => (route.request().postData()?.includes('.Service.SaveSettings"')
     ? void held.push(route) : route.fallback()));

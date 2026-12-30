@@ -99,7 +99,7 @@ test('back closes each layer as escape does and sends the session nothing', asyn
 
 // One layer for each press, in order.
 test('layers close one per press, the top one first', async ({ page }, info) => {
-  await openSettings(page);
+  await openSettings(page, 'appearance');
   await id(page, 's-font-size').fill('20');
   await settingsSection(page, 'security');
   await id(page, 's-export').click(); // asks about the unsaved change
@@ -108,7 +108,7 @@ test('layers close one per press, the top one first', async ({ page }, info) => 
   expect(await back(page)).toBe(true);
   await expect(id(page, 'dlg-confirm')).toHaveCount(0);
   await expect(id(page, 'dlg-backup'), 'answered "no"').toHaveCount(0);
-  await settingsSection(page, 'general');
+  await settingsSection(page, 'appearance');
   await expect(id(page, 's-font-size'), 'the edit is kept').toHaveValue('20');
   // Back does not depend on the focus
   await page.evaluate(() => document.activeElement.blur());
@@ -158,11 +158,11 @@ test('help closes before what is under it', async ({ page }, info) => {
 
 // What Back does beyond closing a layer.
 test('back drops unsaved settings and forms, as Close does', async ({ page }) => {
-  await openSettings(page);
+  await openSettings(page, 'appearance');
   await id(page, 's-font-size').fill('20');
   expect(await back(page)).toBe(true);
   await closeDrawer(page);
-  await openSettings(page);
+  await openSettings(page, 'appearance');
   await expect(id(page, 's-font-size')).toHaveValue('14');
   expect(await back(page)).toBe(true);
 
@@ -236,6 +236,7 @@ test('the page reports whether something is open', async ({ page, app }, info) =
   await expect.poll(states).toEqual([false]);
   await openSettings(page);
   await expect.poll(states).toEqual([false, true]);
+  await settingsSection(page, 'appearance');
   await id(page, 's-font-size').fill('20');
   await settingsSection(page, 'security');
   await id(page, 's-export').click(); // a confirmation over the settings

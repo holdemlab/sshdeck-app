@@ -18,6 +18,7 @@ test('language, theme and font size apply at once and survive a reload', async (
   await expect(id(page, 's-agent')).toBeVisible();
   await settingsSection(page, 'general');
   await id(page, 's-language').selectOption('uk');
+  await settingsSection(page, 'appearance');
   await id(page, 's-theme').selectOption('latte');
   await id(page, 's-font-size').fill('20');
   await id(page, 'settings-save').click();
@@ -59,6 +60,7 @@ test('the status bar icons follow the theme', async ({ page }) => {
   });
   for (const [theme, darkIcons] of [['latte', true], ['mocha', false]]) {
     await openSettings(page);
+    await settingsSection(page, 'appearance');
     await id(page, 's-theme').selectOption(theme);
     await id(page, 'settings-save').click();
     await expect(id(page, 'app')).toHaveAttribute('data-theme', theme);

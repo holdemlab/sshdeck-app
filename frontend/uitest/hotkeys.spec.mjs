@@ -292,7 +292,7 @@ test('restore default settings changes the form, and Save applies it', async ({ 
     await openSettings(page, 'hotkeys');
     await expect(row(page, 'copy')).toHaveAttribute('data-combo', fkey(5));
     await expect(id(page, 's-wheel-zoom')).not.toBeChecked();
-    await settingsSection(page, 'general');
+    await settingsSection(page, 'appearance');
     await id(page, 's-font-size').fill('18');
     await settingsSection(page, 'hotkeys');
     await expect(id(page, 'hotkeys-reset')).toHaveText('Restore default settings');
@@ -301,7 +301,7 @@ test('restore default settings changes the form, and Save applies it', async ({ 
       await expect(row(page, action)).toHaveAttribute('data-combo', combo);
     }
     await expect(id(page, 's-wheel-zoom')).toBeChecked();
-    await settingsSection(page, 'general');
+    await settingsSection(page, 'appearance');
     await expect(id(page, 's-font-size'), 'only the section is reset').toHaveValue('18');
   };
   await reset();
@@ -427,6 +427,8 @@ test('Android has no section of hotkeys', async ({ page, app }) => {
   await expect(id(page, 'settings-tab-connection')).toBeVisible();
   await expect(id(page, 'settings-tab-hotkeys')).toHaveCount(0);
   await expect(id(page, 'settings-panel-hotkeys')).toHaveCount(0);
+  await page.keyboard.press('ArrowDown');
+  await expect(id(page, 'settings-tab-appearance')).toBeFocused();
   await page.keyboard.press('ArrowDown');
   await expect(id(page, 'settings-tab-connection')).toBeFocused();
 });

@@ -3,18 +3,25 @@ import { t } from '../i18n.js';
 import { HOTKEY_ACTIONS, checkCombo, comboLabel, comboOf, conflictOf } from '../hotkeys.js';
 import { BUNDLED_FONTS, FLAVOURS } from '../theme.js';
 import { html } from './html.js';
+import { Icon } from './Icon.js';
 import { Button, Field, Modal, plain } from './Modal.js';
 
-const THEME_NAMES = { latte: 'Latte', frappe: 'Frappé', macchiato: 'Macchiato', mocha: 'Mocha' };
+// each flavour: its name and whether it is light or dark
+const THEMES = {
+  latte: ['Latte', 'look.light'], frappe: ['Frappé', 'look.dark'],
+  macchiato: ['Macchiato', 'look.dark'], mocha: ['Mocha', 'look.dark'],
+};
 const NUMBERS = ['fontSize', 'scrollback', 'keepalive', 'connectTimeout'];
-const SECTIONS = [['general', 'settings.general'], ['hotkeys', 'settings.hotkeys'], ['connection', 'settings.connection'],
-  ['security', 'settings.security'], ['hosts', 'settings.knownHosts'], ['about', 'settings.about']];
+// each section: its id, title and icon
+const SECTIONS = [['general', 'settings.general', 'settings'], ['appearance', 'settings.appearance', 'palette'],
+  ['hotkeys', 'settings.hotkeys', 'keyboard'], ['connection', 'settings.connection', 'server'],
+  ['security', 'settings.security', 'shield'], ['hosts', 'settings.knownHosts', 'list'], ['about', 'settings.about', 'info']];
 // where each field the service may refuse is: its section and control
 const FIELDS = {
   language: ['general', 's-language'],
-  theme: ['general', 's-theme'],
-  fontSize: ['general', 's-font-size'],
-  fontFamily: ['general', 's-font'],
+  theme: ['appearance', 's-theme'],
+  fontSize: ['appearance', 's-font-size'],
+  fontFamily: ['appearance', 's-font'],
   scrollback: ['general', 's-scrollback'],
   connectTimeout: ['connection', 's-timeout'],
   keepalive: ['connection', 's-keepalive'],
@@ -43,13 +50,13 @@ function Menu({ sections, section, onSelect, horizontal }) {
 
   return html`<div class="settings-nav" data-testid="settings-nav" role="tablist" aria-label=${t('settings.sections')}
     aria-orientation=${horizontal ? 'horizontal' : 'vertical'}>
-    ${sections.map(([id, label]) => html`
+    ${sections.map(([id, label, icon]) => html`
       <button type="button" role="tab" class="settings-tab" key=${id} id=${`settings-tab-${id}`} data-testid=${`settings-tab-${id}`}
         aria-selected=${String(section === id)} aria-controls=${`settings-panel-${id}`} tabindex=${section === id ? 0 : -1}
         data-autofocus=${section === id ? true : undefined} onClick=${(e) => {
           e.currentTarget.focus(); // not every web view does that on a click
           onSelect(id);
-        }} onKeyDown=${onKeyDown}>${t(label)}</button>`)}
+        }} onKeyDown=${onKeyDown}><${Icon} name=${icon} />${t(label)}</button>`)}
   </div>`;
 }
 
@@ -58,6 +65,20 @@ function Menu({ sections, section, onSelect, horizontal }) {
 const Panel = ({ id, section, busy, children }) => html`
   <div class="settings-panel" role="tabpanel" id=${`settings-panel-${id}`} data-testid=${`settings-panel-${id}`}
     aria-labelledby=${`settings-tab-${id}`} hidden=${section !== id} inert=${busy}>${children}</div>`;
+
+// Block is a titled group of the appearance section; its actions go to the right
+// of the title.
+const Block = ({ title, hint, children }) => html`
+  <section class="appearance-block">
+    <div class="block-head">
+      <div>
+        <h3>${title}</h3>
+        ${hint && html`<p class="hint">${hint}</p>`}
+      </div>
+      <div class="toolbar"></div>
+    </div>
+    ${children}
+  </section>`;
 
 // Hotkeys changes the keys in the form. A click on a row records the next
 // combination.
@@ -293,7 +314,7 @@ export function SettingsDialog({ c, state, dialog }) {
   };
 
   return html`
-    <${Modal} testid="dlg-settings" form className="settings" data-section=${section} title=${t('settings.title')}
+    <${Modal} testid="dlg-settings" form className="settings" data-section=${section} title=${t('settings.title')} icon="gear"
       onClose=${c.closeDialog} onSubmit=${save}
       footer=${html`
         ${failure && html`<p class="form-error" id="settings-error" data-testid="form-error" role="alert">${failure}</p>`}
@@ -302,13 +323,7 @@ export function SettingsDialog({ c, state, dialog }) {
       <div class="settings-layout">
         <${Menu} sections=${sections} section=${section} onSelect=${setSection} horizontal=${c.ui.getState().layout === 'phone'} />
         <${Panel} id="general" section=${section} busy=${busy}>
-          <div class="columns">
-            ${select('language', 's-language', t('settings.language'), [['auto', t('settings.auto')], ['en', 'English'], ['uk', 'Українська']])}
-            ${select('theme', 's-theme', t('settings.theme'), [['auto', t('settings.auto')], ...FLAVOURS.map((f) => [f, THEME_NAMES[f]])])}
-          </div>
-          ${number('fontSize', 's-font-size', t('settings.fontSize'))}
-          ${select('fontFamily', 's-font', t('settings.font'), fontOptions(),
-            fonts?.length === 0 ? t('settings.fontNone') : undefined)}
+          ${select('language', 's-language', t('settings.language'), [['auto', t('settings.auto')], ['en', 'English'], ['uk', 'Українська']])}
           ${number('scrollback', 's-scrollback', t('settings.scrollback'))}
           <${Field} id="s-editor" label=${t('settings.editor')} hint=${t('settings.editorHint')}>
             <input id="s-editor" data-testid="s-editor" ...${plain} value=${form.editor} ...${marks('editor')}
@@ -316,6 +331,19 @@ export function SettingsDialog({ c, state, dialog }) {
           <//>
           ${check('programClipboard', 's-program-clipboard', t('settings.programClipboard'))}
           ${state.boot.canUpdate && check('checkUpdates', 's-check-updates', t('settings.checkUpdates'))}
+        <//>
+        <${Panel} id="appearance" section=${section} busy=${busy}>
+          <${Block} title=${t('appearance.theme')}>
+            ${select('theme', 's-theme', t('settings.theme'), [['auto', t('settings.auto')],
+              ...FLAVOURS.map((f) => [f, `${THEMES[f][0]} (${t(THEMES[f][1])})`])])}
+          <//>
+          <${Block} title=${t('settings.font')}>
+            <div class="appearance-font">
+              ${select('fontFamily', 's-font', t('settings.font'), fontOptions(),
+                fonts?.length === 0 ? t('settings.fontNone') : undefined)}
+              ${number('fontSize', 's-font-size', t('settings.fontSize'))}
+            </div>
+          <//>
         <//>
         ${platform !== 'android' && html`<${Panel} id="hotkeys" section=${section} busy=${busy}>
           <${Hotkeys} form=${form} set=${set} defaults=${state.boot.defaults} />

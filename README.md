@@ -120,7 +120,7 @@ added. A forgotten passphrase cannot be recovered.
 
 ## Fonts
 
-The app carries four terminal fonts, chosen under Settings, General: JetBrains Mono 2.304
+The app carries four terminal fonts, chosen under Settings, Appearance: JetBrains Mono 2.304
 (JetBrains/JetBrainsMono), Fira Code 6.2 (tonsky/FiraCode), IBM Plex Mono 2.5.0 (IBM/plex) and Source Code Pro
 2.042 (adobe-fonts/source-code-pro). All are under the SIL Open Font License 1.1 and unmodified. The licence
 texts are in `frontend/public/fonts/*-OFL.txt` and inside the app under `/fonts/`.

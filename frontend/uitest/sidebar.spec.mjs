@@ -150,7 +150,7 @@ test.describe('desktop', () => {
   // default keys: a save of the dialog must not put it back.
   test('saving the settings does not change the list', async ({ page }) => {
     await page.setViewportSize({ width: 3440, height: 800 });
-    await openSettings(page);
+    await openSettings(page, 'appearance');
     await id(page, 's-font-size').fill('18');
     await setStored(page, 400, false);
     await id(page, 'settings-save').click();
