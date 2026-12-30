@@ -4,6 +4,7 @@ import { t } from '../i18n.js';
 import { markColor } from '../theme.js';
 import { folderPaths } from '../tree.js';
 import { html } from './html.js';
+import { KeyFileForm, usePickKeyFile } from './KeyFileForm.js';
 import { Field, invalid, plain } from './Modal.js';
 
 const COLORS = ['rosewater', 'flamingo', 'pink', 'mauve', 'red', 'maroon', 'peach', 'yellow', 'green', 'teal', 'sky',
@@ -45,51 +46,70 @@ export function Color({ c, bind, form }) {
     <//>`;
 }
 
-// Identity is the private key: typed, picked from the list of keys, or chosen
-// as a file, which is then kept in Keys.
-function Identity({ c, state, bind, set }) {
-  const [keys, setKeys] = useState([]);
+// Identity is the private key: a listed key chosen by name, a typed path, or a
+// file, which is then added to Keys.
+function Identity({ c, state, bind, set, hold }) {
+  const [keys, setKeys] = useState(null);
+  const [other, setOther] = useState(false); // a typed path
+  const [file, setFile] = useState(null); // the picked file that waits for its name
   const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
-  const loadKeys = () => c.api.keys().then(setKeys, () => {});
+  const loadKeys = () => c.api.keys().then(setKeys, () => setKeys([]));
   useEffect(() => {
     loadKeys();
   }, []);
-
-  const pick = async () => {
-    setBusy(true);
-    try {
-      const key = await c.api.importKeyFile();
-      setError('');
-      set('identity', key.path);
-      loadKeys();
-      c.toast('info', t('form.keyPicked', key.name));
-    } catch (err) {
-      if (err.code === 'E_INVALID') setError(t('err.keyFile'));
-      else c.fail(err);
-    } finally {
-      setBusy(false);
-    }
-  };
   const typed = bind('identity');
+  const { value } = typed;
+  const shown = other || (keys !== null && value !== '' && !keys.some((k) => k.path === value)) ? 'other' : value;
+
+  const choose = (path) => {
+    setError('');
+    setOther(false);
+    set('identity', path);
+  };
+  const [pick, picking] = usePickKeyFile(c, {
+    onStart: () => setError(''),
+    onKnown: async (key) => {
+      await loadKeys();
+      choose(key.path);
+      c.toast('info', t('form.keyKnown', key.name));
+    },
+    onPick: setFile,
+    onBadFile: () => setError(t('err.keyFile')),
+  });
+  const added = async (key) => {
+    await loadKeys();
+    setFile(null);
+    choose(key.path);
+    c.toast('info', t('form.keyPicked', key.name));
+  };
 
   return html`
-    <${Field} id="f-identity" label=${t('form.identity')} error=${error}>
+    <${Field} id="f-identity-key" label=${t('form.identity')} error=${error}>
       <div class="input-row">
-        <input id="f-identity" data-testid="f-identity" ...${plain} list="identities" placeholder=${t('common.default')}
-          value=${typed.value} ...${invalid('f-identity', error)} onInput=${(e) => {
-            setError('');
-            typed.onInput(e);
-          }} />
+        <select id="f-identity-key" data-testid="f-identity-key" value=${shown} ...${invalid('f-identity-key', error)}
+          onChange=${(e) => {
+            const path = e.currentTarget.value;
+            if (path === 'other') setOther(true);
+            else choose(path);
+          }}>
+          <option value="">${t('common.default')}</option>
+          ${keys?.map((k) => html`<option key=${k.path} value=${k.path}>${k.missing ? t('keys.missingOption', k.name) : k.name}</option>`)}
+          <option value="other">${t('form.identityOther')}</option>
+        </select>
         ${state.boot.canPickFile && html`<button type="button" class="btn pick-btn" data-testid="identity-pick"
-          aria-label=${t('form.pickKey')} title=${t('form.pickKey')} disabled=${busy} onClick=${pick}>…</button>`}
+          aria-label=${t('form.pickKey')} title=${t('form.pickKey')} disabled=${picking || file !== null} onClick=${pick}>…</button>`}
       </div>
+      ${shown === 'other' && html`<input id="f-identity" data-testid="f-identity" ...${plain} aria-label=${t('form.identityPath')}
+        value=${value} onInput=${(e) => {
+          setOther(true);
+          typed.onInput(e);
+        }} />`}
     <//>
-    <datalist id="identities">${keys.map((k) => html`<option key=${k.path} value=${k.path}>${k.name}</option>`)}</datalist>`;
+    ${file && html`<${KeyFileForm} c=${c} pick=${file} hold=${hold} onAdded=${added} onCancel=${() => setFile(null)} />`}`;
 }
 
 // Common is user, port, jump host, key and colour of a session.
-export function Common({ c, state, bind, set, form, errors }) {
+export function Common({ c, state, bind, set, form, errors, hold }) {
   const sessions = [];
   const walk = (folder) => {
     folder.sessions.forEach((s) => sessions.push(s.id));
@@ -104,7 +124,7 @@ export function Common({ c, state, bind, set, form, errors }) {
     </div>
     <${Text} name="jump" label=${t('form.jump')} bind=${bind} list="jumps" placeholder="user@host:port" />
     <datalist id="jumps">${sessions.map((id) => html`<option key=${id} value=${id} />`)}</datalist>
-    <${Identity} c=${c} state=${state} bind=${bind} set=${set} />
+    <${Identity} c=${c} state=${state} bind=${bind} set=${set} hold=${hold} />
     <${Color} c=${c} bind=${bind} form=${form} />`;
 }
 

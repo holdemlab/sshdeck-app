@@ -31,6 +31,7 @@ func (s *Service) settingsPath() string   { return filepath.Join(s.dir, "setting
 func (s *Service) statePath() string      { return filepath.Join(s.dir, "state.yaml") }
 func (s *Service) knownHostsPath() string { return filepath.Join(s.dir, "known_hosts") }
 func (s *Service) keysDir() string        { return filepath.Join(s.dir, "keys") }
+func (s *Service) keyBookPath() string    { return filepath.Join(s.dir, "keys.yaml") }
 
 // writeFile replaces path atomically.
 func writeFile(path string, data []byte, mode fs.FileMode) error {

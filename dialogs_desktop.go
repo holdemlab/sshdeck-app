@@ -4,6 +4,7 @@ package main
 
 import (
 	"os"
+	"strings"
 	"sync/atomic"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -18,6 +19,23 @@ func pickFile(a *application.App) (string, func(), error) {
 	}
 	path, err := a.Dialog.OpenFile().PromptForSingleSelection()
 	return path, nil, err
+}
+
+// pickFolder asks for one folder with the system dialog.
+func pickFolder(running *atomic.Pointer[application.App]) func() (string, error) {
+	return func() (string, error) {
+		a := running.Load()
+		if a == nil {
+			return "", nil
+		}
+		path, err := a.Dialog.OpenFile().CanChooseFiles(false).CanChooseDirectories(true).
+			CanCreateDirectories(true).PromptForSingleSelection()
+		// Windows reports a closed dialog as an error of an internal package.
+		if err != nil && strings.Contains(err.Error(), "cancelled by user") {
+			return "", nil
+		}
+		return path, err
+	}
 }
 
 // saveFile asks where to save with the system dialog, then writes there.

@@ -383,6 +383,8 @@ input[type=radio] { flex: none; width: 16px; height: 16px; margin: 0; accent-col
 .help-item code { max-width: 100%; padding: 4px 8px; border-radius: var(--radius); background: var(--base); font: 13px var(--mono-font); white-space: pre-wrap; overflow-wrap: anywhere; }
 .preview { display: flex; flex-direction: column; gap: 4px; padding: 12px; border-radius: var(--radius); background: var(--base); overflow-wrap: anywhere; }
 .warn { color: var(--peach); overflow-wrap: anywhere; }
+.keys-place { display: flex; flex-direction: column; gap: 4px; }
+.keys-folder { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; overflow-wrap: anywhere; }
 .inherits { overflow-wrap: anywhere; }
 
 /* ---- dialogs ---- */
@@ -597,6 +599,10 @@ input[type=radio] { flex: none; width: 16px; height: 16px; margin: 0; accent-col
 .toolbar .btn { flex: 1 1 auto; white-space: nowrap; }
 .subform { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px solid var(--surface1); border-radius: var(--radius); background: var(--base); }
 .subform .actions { justify-content: flex-end; }
+.key-file { overflow-wrap: anywhere; }
+.key-rename { display: flex; flex-direction: column; gap: 8px; }
+.key-rename .actions { justify-content: flex-end; }
+.chip.chip-missing { color: var(--red); }
 .secret-text { -webkit-text-security: disc; }
 .secret-text:focus { -webkit-text-security: none; }
 .result { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; border: 1px solid var(--green); border-radius: var(--radius); }

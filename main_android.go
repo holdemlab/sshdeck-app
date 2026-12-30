@@ -90,6 +90,9 @@ func splitPath(path string) []string {
 	return parts
 }
 
+// The system picker hands out copies of files only, never a folder.
+func pickFolder(*atomic.Pointer[application.App]) func() (string, error) { return nil }
+
 // There is no save dialog for Go here: MainActivity shows the system one and
 // fetches the offered bytes.
 func saveFile(*atomic.Pointer[application.App]) func(string, []byte) (bool, error) { return nil }

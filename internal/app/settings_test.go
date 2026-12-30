@@ -52,7 +52,7 @@ func TestBootSnapshot(t *testing.T) {
 			}
 			raw, err := json.Marshal(b)
 			check(t, err)
-			for _, s := range []string{`"sessions":[]`, `"warnings":[]`, `"folders":[]`, `"path":[]`, `"localShell":`, `"canPickFile":false`, `"importOffer":""`} {
+			for _, s := range []string{`"sessions":[]`, `"warnings":[]`, `"folders":[]`, `"path":[]`, `"localShell":`, `"canPickFile":false`, `"canPickFolder":false`, `"importOffer":""`} {
 				if !strings.Contains(string(raw), s) {
 					t.Errorf("Boot JSON lacks %s: %s", s, raw)
 				}

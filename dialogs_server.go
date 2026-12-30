@@ -3,8 +3,8 @@
 package main
 
 // Server mode exists for the browser tests only and has no system dialogs:
-// the environment names the directory to pick from and the one to save into,
-// and drives a fake updater.
+// the environment names the directory to pick from, the one to save into and
+// the folder a folder dialog answers, and drives a fake updater.
 
 import (
 	"context"
@@ -20,8 +20,14 @@ import (
 	"github.com/holdemlab/sshdeck-app/internal/app"
 )
 
-// pickFile is the first regular file of $SSHDECK_APP_PICK_DIR, by name.
+// pickFile is the first regular file of $SSHDECK_APP_PICK_DIR, by name. With
+// SSHDECK_APP_PICK=temp it comes with a cleanup, as a picker that hands out a
+// temporary copy does; the file itself stays for the test.
 func pickFile(*application.App) (string, func(), error) {
+	var cleanup func()
+	if os.Getenv("SSHDECK_APP_PICK") == "temp" {
+		cleanup = func() {}
+	}
 	dir := os.Getenv("SSHDECK_APP_PICK_DIR")
 	if dir == "" {
 		return "", nil, nil
@@ -32,10 +38,15 @@ func pickFile(*application.App) (string, func(), error) {
 	}
 	for _, e := range entries {
 		if e.Type().IsRegular() {
-			return filepath.Join(dir, e.Name()), nil, nil
+			return filepath.Join(dir, e.Name()), cleanup, nil
 		}
 	}
 	return "", nil, nil
+}
+
+// pickFolder answers $SSHDECK_APP_FOLDER_DIR; unset is a canceled dialog.
+func pickFolder(*atomic.Pointer[application.App]) func() (string, error) {
+	return func() (string, error) { return os.Getenv("SSHDECK_APP_FOLDER_DIR"), nil }
 }
 
 // fonts are the names of $SSHDECK_APP_FONTS, so that the tests do not depend

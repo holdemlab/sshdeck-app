@@ -27,3 +27,11 @@ export function validateKeyName(name) {
   if (name === '') return '';
   return /^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}$/.test(name) && !name.endsWith('.pub') ? '' : 'err.keyName';
 }
+
+// The shown name of a key, a label: up to 64 characters, none of them a control
+// or invisible one, no space but the plain one.
+export function validateKeyLabel(name) {
+  const label = name.trim();
+  if (label === '') return 'err.keyNameRequired';
+  return [...label].length > 64 || /[\p{C}\p{Z}]/u.test(label.replaceAll(' ', '')) ? 'err.keyLabel' : '';
+}

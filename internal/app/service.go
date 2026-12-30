@@ -43,6 +43,7 @@ type Options struct {
 	Emit       func(name string, data any)                     // required; concurrent-safe
 	KeepAlive  KeepAlive                                       // nil: none
 	PickFile   func() (path string, cleanup func(), err error) // nil: unsupported. path "" means canceled
+	PickFolder func() (path string, err error)                 // nil: unsupported. path "" means canceled
 	ImportPath string                                          // sshdeck's sessions.yaml to offer; "" disables import
 	StatusBar  func(darkIcons bool)                            // nil: none
 
@@ -73,7 +74,8 @@ type Service struct {
 	warnings []string
 
 	treeMu sync.Mutex // sessions.yaml and state.yaml
-	keyMu  sync.Mutex // the key store
+	keyMu  sync.Mutex // the key store, keys.yaml and picked
+	picked *pickedKey // the key file that waits for its name
 
 	updateMu  sync.Mutex                 // one check or installation at a time; taken with no other lock
 	startOnce sync.Once                  // the check at start
@@ -83,6 +85,7 @@ type Service struct {
 	backupMu sync.Mutex // the picked backup; taken before keyMu, treeMu and mu
 	pending  []byte     // encrypted
 	opened   *unlocked
+	folder   string // picked to unpack the keys of opened into; "" none
 
 	sessMu  sync.Mutex // meta and attachments
 	meta    map[session.ID]*meta
@@ -126,6 +129,9 @@ func New(opts Options) (*Service, error) {
 	if s.settings, err = loadSettings(s.settingsPath(), platform); err != nil {
 		s.warnings = append(s.warnings, "settings.yaml: "+err.Error())
 	}
+	if _, err := loadKeyBook(s.keyBookPath()); err != nil {
+		s.warnings = append(s.warnings, "keys.yaml: "+err.Error())
+	}
 	s.mgr = session.NewManager(session.Options{
 		ReplayBytes: ReplayBytes, MaxChunk: MaxChunk, Secrets: s.secrets, OnLive: s.live.set,
 	})
@@ -143,20 +149,21 @@ func (s *Service) SetStatusBar(darkIcons bool) error {
 
 // Boot is what the page needs to start.
 type Boot struct {
-	Platform    string        `json:"platform"` // "linux" | "android" | "windows" | "darwin"
-	Version     string        `json:"version"`
-	Developer   string        `json:"developer"`
-	ProjectURL  string        `json:"projectUrl"`
-	Settings    Settings      `json:"settings"`
-	Language    string        `json:"language"` // resolved
-	Tree        Tree          `json:"tree"`
-	Sessions    []SessionInfo `json:"sessions"` // ascending id
-	LocalShell  bool          `json:"localShell"`
-	CanPickFile bool          `json:"canPickFile"`
-	CanUpdate   bool          `json:"canUpdate"`   // Options.Update != nil
-	ImportOffer string        `json:"importOffer"` // path that ImportSessions would read, or ""
-	Warnings    []string      `json:"warnings"`
-	Defaults    Settings      `json:"defaults"` // DefaultSettings of the platform
+	Platform      string        `json:"platform"` // "linux" | "android" | "windows" | "darwin"
+	Version       string        `json:"version"`
+	Developer     string        `json:"developer"`
+	ProjectURL    string        `json:"projectUrl"`
+	Settings      Settings      `json:"settings"`
+	Language      string        `json:"language"` // resolved
+	Tree          Tree          `json:"tree"`
+	Sessions      []SessionInfo `json:"sessions"` // ascending id
+	LocalShell    bool          `json:"localShell"`
+	CanPickFile   bool          `json:"canPickFile"`
+	CanPickFolder bool          `json:"canPickFolder"`
+	CanUpdate     bool          `json:"canUpdate"`   // Options.Update != nil
+	ImportOffer   string        `json:"importOffer"` // path that ImportSessions would read, or ""
+	Warnings      []string      `json:"warnings"`
+	Defaults      Settings      `json:"defaults"` // DefaultSettings of the platform
 }
 
 // Boot applies the language for the page's locale and returns a snapshot.
@@ -178,12 +185,13 @@ func (s *Service) Boot(locale string) (Boot, error) {
 	return Boot{
 		Platform: s.platform, Version: Version, Developer: Developer, ProjectURL: ProjectURL,
 		Settings: settings, Language: lang, Tree: tree, Sessions: sessions,
-		LocalShell:  localshell.Supported(),
-		CanPickFile: s.opts.PickFile != nil,
-		CanUpdate:   s.opts.Update != nil,
-		ImportOffer: s.importOffer(),
-		Warnings:    warnings,
-		Defaults:    DefaultSettings(s.platform),
+		LocalShell:    localshell.Supported(),
+		CanPickFile:   s.opts.PickFile != nil,
+		CanPickFolder: s.opts.PickFolder != nil,
+		CanUpdate:     s.opts.Update != nil,
+		ImportOffer:   s.importOffer(),
+		Warnings:      warnings,
+		Defaults:      DefaultSettings(s.platform),
 	}, nil
 }
 
@@ -217,5 +225,5 @@ func (s *Service) ServiceShutdown() error {
 	s.mgr.Shutdown()
 	s.live.close()
 	s.setPending(nil)
-	return nil
+	return s.CancelKeyFile()
 }

@@ -5,9 +5,10 @@ import { createApi, SERVICE, EVENT } from '../src/api.js';
 const METHODS = ['Boot', 'SaveSettings', 'ForgetSecrets', 'Tree', 'SaveSession', 'DeleteSession', 'SaveFolder',
   'DeleteFolder', 'SetCollapsed', 'ImportSessions', 'Connect', 'OpenLocal', 'Sessions', 'Attach', 'Detach', 'DetachAll',
   'Ack', 'Write', 'Resize', 'Answer', 'CancelPrompt', 'Reconnect', 'Disconnect', 'CloseSession', 'Forwards',
-  'AddForward', 'ToggleForward', 'RemoveForward', 'Keys', 'GenerateKey', 'ImportKey', 'ImportKeyFile', 'DeleteKey',
+  'AddForward', 'ToggleForward', 'RemoveForward', 'Keys', 'GenerateKey', 'ImportKey', 'PickKeyFile', 'AddKeyFile',
+  'CancelKeyFile', 'RenameKey', 'DeleteKey',
   'SetKeyDefault', 'InstallKey', 'UseKey', 'KnownHosts', 'ForgetHost', 'SetStatusBar', 'SetSidebar', 'SetFontSize',
-  'ExportBackup', 'OpenBackup', 'UnlockBackup', 'ImportBackup', 'CloseBackup', 'Fonts',
+  'ExportBackup', 'OpenBackup', 'UnlockBackup', 'PickBackupFolder', 'ImportBackup', 'CloseBackup', 'Fonts',
   'OpenProject', 'CheckUpdate', 'InstallUpdate', 'OpenRelease', 'ClearOutput', 'SaveLog',
   'AutoCheckUpdate', 'FindFiles', 'CancelFindFiles',
   'ListFolders', 'TmuxHistory', 'OpenEditor', 'ImportSchemeFile', 'ExportScheme'];
@@ -29,7 +30,8 @@ test('every bound method is called by its Go name with the arguments unchanged',
     assert.equal(args[0], arg);
     assert.deepEqual(args.slice(1), [2, false]);
   }
-  assert.equal(calls.length, 61);
+  assert.equal(calls.length, 65);
+  assert.equal(api.importKeyFile, undefined);
   await api.setStatusBar(true);
   assert.deepEqual(calls.at(-1), [`${SERVICE}.SetStatusBar`, true]);
   await api.sessions();
