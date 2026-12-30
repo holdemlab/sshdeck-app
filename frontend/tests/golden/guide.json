@@ -158,7 +158,7 @@
         "h": "Settings"
       },
       {
-        "p": "\"General\": the language and the number of scrollback lines. \"Appearance\": the app theme, the terminal font and its size. \"Hotkeys\": the keys of the terminal and the mouse wheel. \"Connection\": the connect timeout and the keepalive interval. \"Security\": remembered passwords and the backup. \"Known hosts\": the servers you have trusted. Changes take effect when you press \"Save\"."
+        "p": "\"General\": the language and the number of scrollback lines. \"Appearance\": the app theme, the terminal font, its size and the colour scheme of the terminal, which is chosen apart from the theme. \"Hotkeys\": the keys of the terminal and the mouse wheel. \"Connection\": the connect timeout and the keepalive interval. \"Security\": remembered passwords and the backup. \"Known hosts\": the servers you have trusted. Changes take effect when you press \"Save\"."
       },
       {
         "p": "On Linux, \"Connection\" also has \"Use ssh-agent\" and the shell for local tabs.",
@@ -340,7 +340,7 @@
         "h": "Налаштування"
       },
       {
-        "p": "«Загальне»: мова й кількість рядків історії. «Зовнішній вигляд»: тема застосунку, шрифт термінала і його розмір. «Гарячі клавіші»: клавіші термінала й колесо миші. «З’єднання»: час очікування з’єднання та інтервал keepalive. «Безпека»: запам’ятовані паролі й резервна копія. «Відомі хости»: сервери, яким ви довірили. Зміни набувають чинності після натискання «Зберегти»."
+        "p": "«Загальне»: мова й кількість рядків історії. «Зовнішній вигляд»: тема застосунку, шрифт термінала, його розмір і кольорова схема термінала, яку вибирають окремо від теми. «Гарячі клавіші»: клавіші термінала й колесо миші. «З’єднання»: час очікування з’єднання та інтервал keepalive. «Безпека»: запам’ятовані паролі й резервна копія. «Відомі хости»: сервери, яким ви довірили. Зміни набувають чинності після натискання «Зберегти»."
       },
       {
         "p": "У Linux розділ «З’єднання» має ще «Використовувати ssh-agent» і вибір оболонки для локальних вкладок.",

@@ -1,16 +1,13 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { t } from '../i18n.js';
 import { HOTKEY_ACTIONS, checkCombo, comboLabel, comboOf, conflictOf } from '../hotkeys.js';
-import { BUNDLED_FONTS, FLAVOURS } from '../theme.js';
+import { BUNDLED_FONTS } from '../theme.js';
+import { pushRecent } from '../schemes.js';
+import { Appearance } from './Appearance.js';
 import { html } from './html.js';
 import { Icon } from './Icon.js';
 import { Button, Field, Modal, plain } from './Modal.js';
 
-// each flavour: its name and whether it is light or dark
-const THEMES = {
-  latte: ['Latte', 'look.light'], frappe: ['Frappé', 'look.dark'],
-  macchiato: ['Macchiato', 'look.dark'], mocha: ['Mocha', 'look.dark'],
-};
 const NUMBERS = ['fontSize', 'scrollback', 'keepalive', 'connectTimeout'];
 // each section: its id, title and icon
 const SECTIONS = [['general', 'settings.general', 'settings'], ['appearance', 'settings.appearance', 'palette'],
@@ -28,6 +25,9 @@ const FIELDS = {
   shell: ['connection', 's-shell'],
   editor: ['general', 's-editor'],
   hotkeys: ['hotkeys', 'hotkey-copy'],
+  terminalScheme: ['appearance', 'scheme-list'],
+  recentSchemes: ['appearance', 'scheme-list'],
+  customSchemes: ['appearance', 'scheme-list'],
 };
 
 // Menu is the tab list of the sections: the selection follows the focus.
@@ -65,20 +65,6 @@ function Menu({ sections, section, onSelect, horizontal }) {
 const Panel = ({ id, section, busy, children }) => html`
   <div class="settings-panel" role="tabpanel" id=${`settings-panel-${id}`} data-testid=${`settings-panel-${id}`}
     aria-labelledby=${`settings-tab-${id}`} hidden=${section !== id} inert=${busy}>${children}</div>`;
-
-// Block is a titled group of the appearance section; its actions go to the right
-// of the title.
-const Block = ({ title, hint, children }) => html`
-  <section class="appearance-block">
-    <div class="block-head">
-      <div>
-        <h3>${title}</h3>
-        ${hint && html`<p class="hint">${hint}</p>`}
-      </div>
-      <div class="toolbar"></div>
-    </div>
-    ${children}
-  </section>`;
 
 // Hotkeys changes the keys in the form. A click on a row records the next
 // combination.
@@ -221,6 +207,9 @@ export function SettingsDialog({ c, state, dialog }) {
   // a phone has no hotkeys to change
   const sections = platform === 'android' ? SECTIONS.filter(([id]) => id !== 'hotkeys') : SECTIONS;
   const [section, setSection] = useState(() => (sections.some(([id]) => id === dialog.section) ? dialog.section : 'general'));
+  // the appearance section loads its schemes when it is first shown
+  const seen = useRef(false);
+  seen.current ||= section === 'appearance';
   const [fonts, setFonts] = useState(null);
   const [failure, setFailure] = useState('');
   const [refused, setRefused] = useState(null); // { field } of the last save
@@ -277,6 +266,7 @@ export function SettingsDialog({ c, state, dialog }) {
     setBusy(true);
     // the keys dialog and the session list save these themselves
     const { identities, sidebarWidth, sidebarCollapsed, ...rest } = form;
+    rest.recentSchemes = pushRecent(rest.recentSchemes, rest.terminalScheme);
     for (const n of NUMBERS) rest[n] = Number.isInteger(Number(rest[n])) && rest[n] !== '' ? Number(rest[n]) : -1;
     try {
       await c.saveSettings(rest);
@@ -333,17 +323,9 @@ export function SettingsDialog({ c, state, dialog }) {
           ${state.boot.canUpdate && check('checkUpdates', 's-check-updates', t('settings.checkUpdates'))}
         <//>
         <${Panel} id="appearance" section=${section} busy=${busy}>
-          <${Block} title=${t('appearance.theme')}>
-            ${select('theme', 's-theme', t('settings.theme'), [['auto', t('settings.auto')],
-              ...FLAVOURS.map((f) => [f, `${THEMES[f][0]} (${t(THEMES[f][1])})`])])}
-          <//>
-          <${Block} title=${t('settings.font')}>
-            <div class="appearance-font">
-              ${select('fontFamily', 's-font', t('settings.font'), fontOptions(),
-                fonts?.length === 0 ? t('settings.fontNone') : undefined)}
-              ${number('fontSize', 's-font-size', t('settings.fontSize'))}
-            </div>
-          <//>
+          <${Appearance} c=${c} state=${state} form=${form} set=${set} marks=${marks} select=${select} number=${number}
+            fontOptions=${fontOptions()} fontHint=${fonts?.length === 0 ? t('settings.fontNone') : undefined}
+            shown=${seen.current} />
         <//>
         ${platform !== 'android' && html`<${Panel} id="hotkeys" section=${section} busy=${busy}>
           <${Hotkeys} form=${form} set=${set} defaults=${state.boot.defaults} />

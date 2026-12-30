@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as theme from '../src/theme.js';
 
-const { FLAVOURS, palettes, resolveTheme, cssVars, xtermTheme, markColor } = theme;
+const { FLAVOURS, palettes, resolveTheme, cssVars, markColor } = theme;
 // The font list of the terminal before there was a setting.
 const FONT = '"JetBrains Mono", "Fira Code", "DejaVu Sans Mono", "Noto Sans Mono", "Roboto Mono", monospace';
 
@@ -28,20 +28,6 @@ test('resolveTheme', () => {
   assert.equal(resolveTheme('auto', true), 'mocha');
   assert.equal(resolveTheme('auto', false), 'latte');
   for (const f of FLAVOURS) assert.equal(resolveTheme(f, true), f);
-});
-
-test('xtermTheme', () => {
-  for (const f of FLAVOURS) {
-    const p = palettes[f];
-    const [black, white, brightBlack, brightWhite] = f === 'latte'
-      ? [p.subtext1, p.surface2, p.subtext0, p.surface1] : [p.surface1, p.subtext1, p.surface2, p.subtext0];
-    const colours = { red: p.red, green: p.green, yellow: p.yellow, blue: p.blue, magenta: p.pink, cyan: p.teal };
-    const want = { background: p.base, foreground: p.text, cursor: p.rosewater, cursorAccent: p.base,
-      selectionBackground: `${p.overlay2}66`, black, white, brightBlack, brightWhite, ...colours };
-    for (const [n, v] of Object.entries(colours)) want['bright' + n[0].toUpperCase() + n.slice(1)] = v;
-    const got = xtermTheme(f);
-    for (const [k, v] of Object.entries(want)) assert.equal(got[k], v, `${f} ${k}`);
-  }
 });
 
 test('markColor', () => {

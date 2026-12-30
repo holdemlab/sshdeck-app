@@ -95,3 +95,85 @@ export function ownSchemes() {
     };
   });
 }
+
+const data = () => import('./schemes.data.js');
+let kept = null; // the collection, decoded once
+
+// loadSchemes gives the own schemes and the collection.
+export function loadSchemes(load = data) {
+  const run = () => load().then((m) => [...ownSchemes(), ...decodeSchemes(m.default)]);
+  if (load !== data) return run();
+  kept ??= run().catch((err) => {
+    kept = null;
+    throw err;
+  });
+  return kept;
+}
+
+const byName = (a, b) => {
+  const [x, y] = [a.name.toLowerCase(), b.name.toLowerCase()];
+  if (x !== y) return x < y ? -1 : 1;
+  return a.id < b.id ? -1 : 1;
+};
+const asUser = (scheme) => ({ ...scheme, source: 'user' });
+
+export function allSchemes(builtin, custom) {
+  return [...builtin, ...custom.map(asUser)].sort(byName);
+}
+
+// resolveScheme answers the scheme an id stands for. "auto", and an id that is
+// not there, are the own scheme of the system.
+export function resolveScheme(id, { custom = [], builtin = null, prefersDark }) {
+  const mine = custom.find((s) => s.id === id);
+  if (mine) return asUser(mine);
+  const own = ownSchemes();
+  return (builtin ?? own).find((s) => s.id === id)
+    ?? own[FLAVOURS.indexOf(prefersDark ? 'mocha' : 'latte')];
+}
+
+export function filterSchemes(all, { filter, query, recent }) {
+  let list;
+  if (filter === 'recent') list = recent.map((id) => all.find((s) => s.id === id)).filter(Boolean);
+  else if (filter === 'custom') list = all.filter((s) => s.source === 'user');
+  else list = filter === 'all' ? all : all.filter((s) => s.category === filter);
+  const q = query.trim().toLowerCase();
+  return q ? list.filter((s) => s.name.toLowerCase().includes(q)) : list;
+}
+
+export function schemeCounts(all, recent) {
+  return Object.fromEntries(['all', 'dark', 'light', 'recent', 'custom']
+    .map((filter) => [filter, filterSchemes(all, { filter, query: '', recent }).length]));
+}
+
+export function pushRecent(recent, id) {
+  return id === AUTO ? recent : [id, ...recent.filter((x) => x !== id)].slice(0, 10);
+}
+
+// xtermTheme is a scheme the way the terminal takes it.
+export function xtermTheme(colors) {
+  const theme = {
+    background: colors.background,
+    foreground: colors.foreground,
+    cursor: colors.cursor,
+    cursorAccent: colors.cursor_text_color,
+    selectionBackground: colors.selection_background,
+  };
+  // without one the selected text keeps its colour
+  if (colors.selection_foreground) theme.selectionForeground = colors.selection_foreground;
+  ANSI_NAMES.forEach((name, i) => {
+    theme[name] = colors[`color${i}`];
+    theme[`bright${name[0].toUpperCase()}${name.slice(1)}`] = colors[`color${i + 8}`];
+  });
+  return theme;
+}
+
+// searchColours marks the matches of the search, the shown one apart.
+export function searchColours({ foreground, background, color3 }) {
+  return {
+    matchBackground: mix(foreground, background, 0.25),
+    matchOverviewRuler: mix(foreground, background, 0.5),
+    activeMatchBackground: mix(color3, background, 0.4),
+    activeMatchBorder: color3,
+    activeMatchColorOverviewRuler: color3,
+  };
+}

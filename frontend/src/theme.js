@@ -81,28 +81,6 @@ export function loadFont(name, fonts = globalThis.document?.fonts) {
   return Promise.race([loaded, late]).finally(() => clearTimeout(timer));
 }
 
-export function xtermTheme(flavour) {
-  const p = palettes[flavour];
-  const light = flavour === 'latte';
-  const colours = { red: p.red, green: p.green, yellow: p.yellow, blue: p.blue, magenta: p.pink, cyan: p.teal };
-  const theme = {
-    background: p.base,
-    foreground: p.text,
-    cursor: p.rosewater,
-    cursorAccent: p.base,
-    selectionBackground: `${p.overlay2}66`,
-    black: light ? p.subtext1 : p.surface1,
-    white: light ? p.surface2 : p.subtext1,
-    brightBlack: light ? p.subtext0 : p.surface2,
-    brightWhite: light ? p.surface1 : p.subtext0,
-  };
-  for (const [name, value] of Object.entries(colours)) {
-    theme[name] = value;
-    theme[`bright${name[0].toUpperCase()}${name.slice(1)}`] = value;
-  }
-  return theme;
-}
-
 const ALIASES = { subtext: 'subtext0', overlay: 'overlay1', surface: 'surface2' };
 
 // mix puts share of one #rrggbb colour into another.
@@ -110,18 +88,6 @@ export const mix = (colour, into, share) => '#' + [1, 3, 5].map((i) => {
   const [a, b] = [colour, into].map((c) => parseInt(c.slice(i, i + 2), 16));
   return Math.round(a * share + b * (1 - share)).toString(16).padStart(2, '0');
 }).join('');
-
-// searchColours marks the matches of the search, the shown one apart.
-export function searchColours(flavour) {
-  const p = palettes[flavour];
-  return {
-    matchBackground: p.surface1,
-    matchOverviewRuler: p.overlay1,
-    activeMatchBackground: mix(p.peach, p.base, 0.4),
-    activeMatchBorder: p.peach,
-    activeMatchColorOverviewRuler: p.peach,
-  };
-}
 
 export function markColor(name, flavour) {
   if (!name || name === 'none') return '';

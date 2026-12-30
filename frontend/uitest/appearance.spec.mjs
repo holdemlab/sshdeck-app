@@ -10,18 +10,18 @@ const api = (page, method, ...args) => page.evaluate(([m, a]) => window.sshdeckD
 const settled = (page) => dialog(page).evaluate((el) => Promise.all(el.getAnimations().map((x) => x.finished)));
 
 for (const [lang, titles, auto, light, dark, label] of [
-  ['en', ['App theme', 'Terminal font'], 'Automatic', 'Light', 'Dark', 'Interface theme preset'],
-  ['uk', ['Тема застосунку', 'Шрифт термінала'], 'Автоматично', 'Світла', 'Темна', 'Пресет теми інтерфейсу'],
+  ['en', ['App theme', 'Terminal font', 'Terminal colour scheme'], 'Automatic', 'Light', 'Dark', 'Interface theme preset'],
+  ['uk', ['Тема застосунку', 'Шрифт термінала', 'Кольорова схема термінала'], 'Автоматично', 'Світла', 'Темна', 'Пресет теми інтерфейсу'],
 ]) {
-  test(`${lang}: the section has a block for the theme and one for the font`, async ({ page, app }) => {
+  test(`${lang}: the section has a block for the theme, the font and the colour scheme`, async ({ page, app }) => {
     const { settings } = await api(page, 'boot', 'en-US');
     await api(page, 'saveSettings', { ...settings, language: lang }, 'en-US');
     await load(page, app.url);
     await openSettings(page, 'appearance');
     const blocks = panel(page).locator('section.appearance-block');
-    await expect(blocks).toHaveCount(2);
+    await expect(blocks).toHaveCount(3);
     await expect(blocks.locator('.block-head h3')).toHaveText(titles);
-    for (const i of [0, 1]) await expect(blocks.nth(i).locator('.block-head .toolbar')).toHaveCount(1);
+    for (const i of [0, 1, 2]) await expect(blocks.nth(i).locator('.block-head .toolbar')).toHaveCount(1);
     await expect(blocks.nth(0).getByTestId('s-theme')).toBeVisible();
     await expect(blocks.nth(1).getByTestId('s-font')).toBeVisible();
     await expect(blocks.nth(1).getByTestId('s-font-size')).toBeVisible();

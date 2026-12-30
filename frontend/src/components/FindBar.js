@@ -1,7 +1,7 @@
 // The search in the history of a terminal.
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { t } from '../i18n.js';
-import { searchColours } from '../theme.js';
+import { searchColours } from '../schemes.js';
 import { html } from './html.js';
 import { Icon } from './Icon.js';
 import { plain } from './Modal.js';
@@ -30,7 +30,7 @@ export function FindBar({ c, ui, tab }) {
   const search = () => c.terminals.search(tab.id, setFound);
   const find = (back, { text = query, caseSensitive = matchCase, incremental = false } = {}) =>
     search()[back ? 'findPrevious' : 'findNext'](text,
-      { caseSensitive, incremental, decorations: searchColours(ui.flavour) });
+      { caseSensitive, incremental, decorations: searchColours(ui.scheme.colors) });
 
   const toggleCase = () => {
     setMatchCase(!matchCase);

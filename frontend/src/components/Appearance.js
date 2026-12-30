@@ -1,0 +1,215 @@
+// The appearance section of the settings: the theme of the app, the font of the
+// terminal and its colour scheme, shown before it is saved.
+import { Component } from 'preact';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { t } from '../i18n.js';
+import { ANSI_NAMES, AUTO, allSchemes, filterSchemes, loadSchemes, ownSchemes, resolveScheme, schemeCounts }
+  from '../schemes.js';
+import { FLAVOURS, fontStack } from '../theme.js';
+import { html } from './html.js';
+import { Icon } from './Icon.js';
+import { plain } from './Modal.js';
+
+// each flavour: its name and whether it is light or dark
+const THEMES = {
+  latte: ['Latte', 'look.light'], frappe: ['Frappé', 'look.dark'],
+  macchiato: ['Macchiato', 'look.dark'], mocha: ['Mocha', 'look.dark'],
+};
+const FILTERS = [['all', 'scheme.filterAll'], ['dark', 'scheme.filterDark'], ['light', 'scheme.filterLight'],
+  ['recent', 'scheme.filterRecent'], ['custom', 'scheme.filterCustom']];
+// what a scheme is from, in the words of the terminal
+const SOURCES = { kitty: 'kitten themes', sshdeck: 'sshdeck', user: 'custom' };
+
+// Block is a titled group of the appearance section; its actions go to the right
+// of the title.
+const Block = ({ title, hint, children }) => html`
+  <section class="appearance-block">
+    <div class="block-head">
+      <div>
+        <h3>${title}</h3>
+        ${hint && html`<p class="hint">${hint}</p>`}
+      </div>
+      <div class="toolbar"></div>
+    </div>
+    ${children}
+  </section>`;
+
+function ThemeNote({ theme }) {
+  const name = THEMES[theme]?.[0] ?? t('settings.auto');
+  const [before, after] = t('appearance.themeNote', '\n').split('\n');
+  return html`<p class="theme-note" data-testid="theme-note">
+    <${Icon} name="check" /><span>${before}<strong>${name}</strong>${after}</span>
+  </p>`;
+}
+
+// SchemePreview shows a scheme as a terminal would: every colour on every
+// background, and a few lines in the chosen font.
+function SchemePreview({ scheme, name, meta, font, fontSize }) {
+  const { colors } = scheme;
+  const color = (i) => colors[`color${i}`];
+  const family = fontStack(font);
+  const line = (background, bright) => html`
+    <div class="matrix-line" data-bright=${String(bright)}
+      style=${{ background: background === 'default' ? colors.background : color(Number(background) + (bright ? 8 : 0)) }}>
+      ${ANSI_NAMES.map((ansi, i) => {
+        const fg = i + (bright ? 8 : 0);
+        return [i > 0 && ' ', html`<span data-fg=${fg} style=${{ color: color(fg) }}>${bright ? `bright-${ansi}` : ansi}</span>`];
+      })}
+    </div>`;
+
+  return html`<div class="scheme-preview" role="img" data-testid="scheme-preview" data-id=${scheme.id}
+    aria-label=${t('scheme.preview', name)} style=${{ background: colors.background, color: colors.foreground }}>
+    <div class="scheme-title">
+      <span data-testid="scheme-preview-name" style=${{ color: color(2) }}>${name}</span>
+      <span data-testid="scheme-preview-meta" style=${{ color: color(8) }}>${meta}</span>
+    </div>
+    <div class="matrix-scroll" data-testid="scheme-matrix" style=${{ fontFamily: family }}>
+      ${['default', '0', '1', '2', '3', '4', '5', '6', '7'].map((bg) => html`
+        <div class="matrix-block" data-bg=${bg}>${line(bg, false)}${line(bg, true)}</div>`)}
+    </div>
+    <div class="scheme-sample" data-testid="scheme-sample" style=${{ fontFamily: family, fontSize: `${fontSize}px` }}>
+      <div><span style=${{ color: color(2) }}>alex@prod-eu-01</span>:<span style=${{ color: color(4) }}>~/sshdeck</span><span style=${{ color: color(3) }}> (main)</span>$ git status</div>
+      <div>modified: <span data-testid="scheme-sample-selection" style=${{ background: colors.selection_background, color: colors.selection_foreground || 'inherit' }}>src/settings/appearance.ts</span> <span data-testid="scheme-sample-cursor" style=${{ background: colors.cursor, color: colors.cursor_text_color }}> </span></div>
+      <div><span style=${{ color: color(1) }}>error:</span> connection refused</div>
+      <div><span style=${{ color: color(2) }}>ok</span> 3 passed <span class="scheme-url" style=${{ color: colors.url_color }}>https://example.org</span></div>
+    </div>
+  </div>`;
+}
+
+// A row renders again only when its scheme or its selection changes: there are
+// hundreds of them.
+class SchemeRow extends Component {
+  shouldComponentUpdate(next) {
+    return next.scheme !== this.props.scheme || next.selected !== this.props.selected;
+  }
+
+  render({ scheme, selected }) {
+    const { id, name, source, colors } = scheme;
+    return html`<div class="scheme-row" role="option" id=${`scheme-opt-${id}`} data-testid="scheme-row" data-id=${id}
+      title=${name} data-source=${source} aria-selected=${String(selected)}>
+      <span class="scheme-name">${name}</span>
+      <span class="scheme-dots" aria-hidden="true">
+        ${[colors.background, colors.color1, colors.color2, colors.color4].map((background) => html`<span style=${{ background }}></span>`)}
+      </span>
+    </div>`;
+  }
+}
+
+// SchemePicker is the list of the schemes with its filters, and the preview of
+// the selected one. Moving in the list selects.
+function SchemePicker({ c, form, set, marks, shown }) {
+  const [builtin, setBuiltin] = useState(null);
+  const [filter, setFilter] = useState('all');
+  const [query, setQuery] = useState('');
+  const list = useRef(null);
+  const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+
+  useEffect(() => {
+    if (shown) {
+      loadSchemes().then(setBuiltin, () => {
+        c.toast('error', t('scheme.loadFailed'));
+        setBuiltin(ownSchemes());
+      });
+    }
+  }, [shown]);
+
+  const { customSchemes: custom, recentSchemes: recent, terminalScheme } = form;
+  const all = useMemo(() => (builtin ? allSchemes(builtin, custom) : []), [builtin, custom]);
+  const counts = useMemo(() => schemeCounts(all, recent), [all, recent]);
+  const matches = useMemo(() => filterSchemes(all, { filter, query, recent }), [all, filter, query, recent]);
+  const auto = useMemo(() => ({
+    ...resolveScheme(AUTO, { prefersDark }), id: AUTO, name: t('scheme.auto'), source: AUTO,
+  }), [prefersDark]);
+
+  const rows = builtin && filter === 'all' && auto.name.toLowerCase().includes(query.trim().toLowerCase())
+    ? [auto, ...matches] : matches;
+  const current = resolveScheme(terminalScheme, { custom, builtin, prefersDark });
+  // an id that is not known is shown as the automatic one
+  const selected = current.id === terminalScheme ? terminalScheme : AUTO;
+  const automatic = selected === AUTO;
+  const shownRow = rows.some((s) => s.id === selected);
+  const option = (id) => document.getElementById(`scheme-opt-${id}`);
+
+  // the list opens at the selected scheme
+  useLayoutEffect(() => {
+    const row = builtin && option(selected);
+    if (row) list.current.scrollTop = row.offsetTop - (list.current.clientHeight - row.offsetHeight) / 2;
+  }, [builtin]);
+
+  const onKeyDown = (e) => {
+    const inSearch = e.target !== list.current;
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      if (inSearch) list.current.focus();
+      else list.current.closest('form').requestSubmit();
+      return;
+    }
+    const at = rows.findIndex((s) => s.id === selected);
+    const to = {
+      ArrowDown: at + 1, ArrowUp: at < 0 ? rows.length - 1 : at - 1,
+      // in the search field these move the cursor
+      ...(!inSearch && { Home: 0, End: rows.length - 1, PageDown: at + 10, PageUp: at - 10 }),
+    }[e.key];
+    if (to === undefined) return;
+    e.preventDefault();
+    const next = rows[Math.max(0, Math.min(rows.length - 1, to))];
+    if (!next) return;
+    set('terminalScheme', next.id);
+    option(next.id).scrollIntoView({ block: 'nearest' });
+  };
+
+  return html`
+    <div class="scheme-tools">
+      <div class="scheme-filters" role="group" aria-label=${t('scheme.filter')} data-testid="scheme-filters">
+        ${FILTERS.map(([name, label]) => html`
+          <button type="button" key=${name} data-testid=${`scheme-filter-${name}`} aria-pressed=${String(filter === name)}
+            data-count=${counts[name]} onClick=${() => setFilter(name)}>${t(label)}${name === 'all' && ` #${counts.all}`}</button>`)}
+      </div>
+      <div class="scheme-search">
+        <${Icon} name="search" size=${16} />
+        <input data-testid="scheme-search" ...${plain} value=${query} placeholder=${t('scheme.search', counts.all)}
+          aria-label=${t('scheme.search', counts.all)} onKeyDown=${onKeyDown} onInput=${(e) => setQuery(e.currentTarget.value)} />
+      </div>
+    </div>
+    <div class="scheme-panel" data-testid="scheme-panel">
+      <div class="scheme-list" id="scheme-list" data-testid="scheme-list" role="listbox" tabindex="0" ref=${list}
+        aria-label=${t('scheme.list')} aria-activedescendant=${shownRow ? `scheme-opt-${selected}` : undefined}
+        ...${marks('terminalScheme')} onKeyDown=${onKeyDown} onClick=${(e) => {
+          const row = e.target.closest('[role=option]');
+          if (row) set('terminalScheme', row.dataset.id);
+        }}>
+        ${!builtin && html`<p class="empty" data-testid="scheme-loading">${t('common.loading')}</p>`}
+        ${builtin && rows.length === 0 && html`<p class="empty" data-testid="scheme-empty">${t('scheme.none')}</p>`}
+        ${rows.map((s) => html`<${SchemeRow} key=${s.id} scheme=${s} selected=${s.id === selected} />`)}
+      </div>
+      <${SchemePreview} scheme=${current} name=${automatic ? auto.name : current.name}
+        meta=${`${current.category === 'light' ? 'Light' : 'Dark'} · ${automatic ? current.name : SOURCES[current.source]}`}
+        font=${form.fontFamily} fontSize=${sampleSize(form.fontSize)} />
+    </div>`;
+}
+
+// The sample takes the size of the form as soon as it is one a terminal takes.
+function sampleSize(value) {
+  const size = Number(value);
+  return Number.isInteger(size) && size >= 8 && size <= 32 ? size : 14;
+}
+
+export function Appearance({ c, form, set, marks, select, number, fontOptions, fontHint, shown }) {
+  return html`
+    <${Block} title=${t('appearance.theme')} hint=${t('appearance.themeHint')}>
+      <div class="appearance-theme">
+        ${select('theme', 's-theme', t('settings.theme'), [['auto', t('settings.auto')],
+          ...FLAVOURS.map((f) => [f, `${THEMES[f][0]} (${t(THEMES[f][1])})`])])}
+        <${ThemeNote} theme=${form.theme} />
+      </div>
+    <//>
+    <${Block} title=${t('settings.font')}>
+      <div class="appearance-font">
+        ${select('fontFamily', 's-font', t('settings.font'), fontOptions, fontHint)}
+        ${number('fontSize', 's-font-size', t('settings.fontSize'))}
+      </div>
+    <//>
+    <${Block} title=${t('appearance.scheme')} hint=${t('appearance.schemeHint')}>
+      <${SchemePicker} c=${c} form=${form} set=${set} marks=${marks} shown=${shown} />
+    <//>`;
+}
