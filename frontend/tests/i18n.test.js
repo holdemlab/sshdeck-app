@@ -219,9 +219,32 @@ test('the strings of key names and of keys used in place', () => {
     ['form.identityPath', 'Path to the private key', 'Шлях до приватного ключа'],
     ['form.keyKnown', '“{0}” is already in Keys and is chosen for this session',
       'Ключ «{0}» уже є в «Ключах», його вибрано для цієї сесії'],
-    // keys used in place are listed in Keys and are not in a backup
-    ['backup.keys', 'Include the private keys kept in sshdeck', 'Додати приватні ключі, які зберігає sshdeck'],
   ]) {
     assert.deepEqual([messages.en[key], messages.uk[key]], [en, uk], key);
+  }
+});
+
+test('the strings of keys in a backup and of the folder they are unpacked into', () => {
+  for (const [key, en, uk] of [
+    ['backup.keys', 'Include private keys', 'Додати приватні ключі'],
+    ['backup.keysHint',
+      'The keys kept in sshdeck and the key files from your folders that sessions and settings use. Without them these keys must be added again on the other device.',
+      'Ключі, які зберігає sshdeck, і файли ключів із ваших тек, якими користуються сесії та налаштування. Без них на іншому пристрої ці ключі доведеться додати заново.'],
+    ['backup.external', 'Key files that are not in the backup: {0}', 'Файли ключів, які не потрапили до копії: {0}'],
+    ['backup.keysWhere', 'Where to put the keys', 'Куди покласти ключі'],
+    ['backup.keysInApp', 'Keep in sshdeck', 'Залишити в sshdeck'],
+    ['backup.keysInAppHint', 'The keys go into the app\u2019s own folder. A key this device already has is used where it is.', 'Ключі потраплять до власної теки застосунку. Ключ, який на цьому пристрої вже є, використовуватиметься там, де лежить.'],
+    ['backup.keysInFolder', 'Unpack into a folder', 'Розпакувати до теки'],
+    ['backup.keysInFolderHint', 'The keys are used from that folder. Files that are already there are not overwritten.',
+      'Ключі використовуватимуться з цієї теки. Файли, які там уже є, не перезаписуються.'],
+    ['backup.chooseFolder', 'Choose a folder…', 'Вибрати теку…'],
+    ['backup.folder', 'Folder: {0}', 'Тека: {0}'],
+    ['backup.folderRequired', 'Choose a folder for the keys', 'Виберіть теку для ключів'],
+    ['backup.folderInvalid', 'Choose an existing folder outside the app\u2019s own', 'Виберіть наявну теку поза власною текою застосунку'],
+    ['backup.keysTo', 'The keys are in {0}', 'Ключі лежать у {0}'],
+  ]) {
+    // either apostrophe
+    assert.deepEqual([messages.en[key], messages.uk[key]].map((s) => s?.replaceAll('\u2019', "'")),
+      [en, uk].map((s) => s.replaceAll('\u2019', "'")), key);
   }
 });

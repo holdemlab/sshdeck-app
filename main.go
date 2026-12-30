@@ -56,6 +56,7 @@ func main() {
 		},
 		KeepAlive:  newKeepAlive(),
 		PickFile:   func() (string, func(), error) { return pickFile(running.Load()) },
+		PickFolder: pickFolder(&running),
 		SaveFile:   saveFile(&running),
 		Offer:      offer(handoff),
 		ImportPath: importPath(),

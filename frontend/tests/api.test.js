@@ -8,7 +8,7 @@ const METHODS = ['Boot', 'SaveSettings', 'ForgetSecrets', 'Tree', 'SaveSession',
   'AddForward', 'ToggleForward', 'RemoveForward', 'Keys', 'GenerateKey', 'ImportKey', 'PickKeyFile', 'AddKeyFile',
   'CancelKeyFile', 'RenameKey', 'DeleteKey',
   'SetKeyDefault', 'InstallKey', 'UseKey', 'KnownHosts', 'ForgetHost', 'SetStatusBar', 'SetSidebar', 'SetFontSize',
-  'ExportBackup', 'OpenBackup', 'UnlockBackup', 'ImportBackup', 'CloseBackup', 'Fonts',
+  'ExportBackup', 'OpenBackup', 'UnlockBackup', 'PickBackupFolder', 'ImportBackup', 'CloseBackup', 'Fonts',
   'OpenProject', 'CheckUpdate', 'InstallUpdate', 'OpenRelease', 'ClearOutput', 'SaveLog',
   'AutoCheckUpdate', 'FindFiles', 'CancelFindFiles',
   'ListFolders', 'TmuxHistory', 'OpenEditor', 'ImportSchemeFile', 'ExportScheme'];
@@ -30,7 +30,7 @@ test('every bound method is called by its Go name with the arguments unchanged',
     assert.equal(args[0], arg);
     assert.deepEqual(args.slice(1), [2, false]);
   }
-  assert.equal(calls.length, 64);
+  assert.equal(calls.length, 65);
   assert.equal(api.importKeyFile, undefined);
   await api.setStatusBar(true);
   assert.deepEqual(calls.at(-1), [`${SERVICE}.SetStatusBar`, true]);

@@ -215,8 +215,11 @@ func (s *Service) checkNameFree(name, except string) error {
 }
 
 // taken reports whether the store has name or name.pub.
-func (s *Service) taken(name string) bool {
-	path := filepath.Join(s.keysDir(), name)
+func (s *Service) taken(name string) bool { return takenIn(s.keysDir(), name) }
+
+// takenIn reports whether dir has name or name.pub, a broken link included.
+func takenIn(dir, name string) bool {
+	path := filepath.Join(dir, name)
 	for _, p := range []string{path, path + ".pub"} {
 		if _, err := os.Lstat(p); err == nil {
 			return true

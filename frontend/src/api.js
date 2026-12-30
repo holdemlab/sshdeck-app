@@ -12,7 +12,7 @@ const METHODS = [
   'Forwards', 'AddForward', 'ToggleForward', 'RemoveForward',
   'Keys', 'GenerateKey', 'ImportKey', 'PickKeyFile', 'AddKeyFile', 'CancelKeyFile', 'RenameKey', 'DeleteKey', 'SetKeyDefault', 'InstallKey', 'UseKey',
   'KnownHosts', 'ForgetHost',
-  'ExportBackup', 'OpenBackup', 'UnlockBackup', 'ImportBackup', 'CloseBackup',
+  'ExportBackup', 'OpenBackup', 'UnlockBackup', 'PickBackupFolder', 'ImportBackup', 'CloseBackup',
   'Fonts', 'OpenProject',
   'CheckUpdate', 'AutoCheckUpdate', 'InstallUpdate', 'OpenRelease',
   'ImportSchemeFile', 'ExportScheme',

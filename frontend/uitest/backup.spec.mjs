@@ -1,7 +1,9 @@
 // Export and import of the encrypted backup.
-import { copyFile, readdir, readFile, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { copyFile, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { test, expect, id, row, sidebar, load, openSettings, isPhone, calls, openKeys, keyRow } from './fixtures.mjs';
+import { test, expect, id, row, sidebar, load, openSettings, isPhone, calls, openKeys, keyRow,
+  closeModal, rowAction, newPrivateKey } from './fixtures.mjs';
 import { messages } from '../src/i18n.js';
 
 const PASS = 'correct horse battery';
@@ -151,6 +153,150 @@ test.describe('between devices', () => {
     await writeFile(path.join(app.pickDir, 'notes.txt'), 'not a backup');
     await start(page, 's-import');
     await expect(page.getByText(messages.en['errors.E_BACKUP']).first()).toBeVisible();
+  });
+});
+
+// A key file of the user's own, listed as `prod` and named by the session s1.
+async function backupOfAKeyInPlace(page, app) {
+  const file = path.join(app.pickDir, 'id_prod');
+  const content = newPrivateKey();
+  await writeFile(file, content, { mode: 0o600 });
+  await api(page, 'pickKeyFile');
+  await api(page, 'addKeyFile', 'prod', false);
+  await api(page, 'saveSession', { oldId: '', folder: '', name: 's1', host: 's1.example', identity: file });
+  await start(page, 's-export');
+  await id(page, 'backup-keys').check();
+  await exportWith(page, PASS);
+  await expect(dialog(page)).toHaveCount(0);
+  const [name] = await readdir(app.saveDir);
+  await expect(id(page, 'toast').filter({ hasText: name })).toBeVisible();
+  await expect(id(page, 'toast').filter({ hasText: messages.en['backup.external'].replace('{0}', '') })).toHaveCount(0);
+  return { content, backup: path.join(app.saveDir, name) };
+}
+
+// restoring opens the backup in another device, up to the preview.
+async function restoring(page, device, backup) {
+  await copyFile(backup, path.join(device.pickDir, path.basename(backup)));
+  await load(page, device.url);
+  await start(page, 's-import');
+  await unlock(page, PASS);
+  await expect(id(page, 'backup-preview')).toBeVisible();
+}
+
+// The session s1 shows the key `prod` in its key choice.
+async function expectSessionKey(page) {
+  await sidebar(page);
+  await rowAction(page, row(page, 's1'), 'act-edit');
+  const select = id(page, 'f-identity-key');
+  await expect(select.locator('option:checked')).toHaveText('prod');
+  await id(page, 'form-cancel').click();
+  await expect(select).toHaveCount(0);
+}
+
+test.describe('the key files of a backup', () => {
+  const text = (key, arg) => messages.en[key].replace('{0}', arg);
+
+  test('a key used in place travels and is kept in the app', async ({ page, app, another }) => {
+    const { backup, content } = await backupOfAKeyInPlace(page, app);
+    const second = await another('empty');
+    await restoring(page, second, backup);
+    await expect(id(page, 'backup-preview')).toContainText(text('backup.keysIn', 'prod'));
+    await expect(id(page, 'backup-keys-app')).toBeChecked();
+    await expect(id(page, 'backup-keys-folder')).not.toBeChecked();
+    await expect(id(page, 'backup-folder-pick')).toHaveCount(0);
+    await id(page, 'backup-import').click();
+    await expect(id(page, 'backup-result')).toBeVisible();
+    await expect(id(page, 'backup-keys-folder-result')).toHaveCount(0);
+    await closeModal(page, 'dlg-backup');
+    await openKeys(page);
+    await expect(keyRow(page, 'prod')).toHaveAttribute('data-linked', 'false');
+    await closeModal(page, 'dlg-keys');
+    await expectSessionKey(page);
+    expect(await readFile(path.join(second.data, 'keys', 'id_prod'), 'utf8')).toBe(content);
+    expect(await readdir(second.folderDir)).toEqual([]);
+  });
+
+  test('the keys are unpacked into a chosen folder', async ({ page, app, another }) => {
+    const { backup, content } = await backupOfAKeyInPlace(page, app);
+    const third = await another('empty');
+    await restoring(page, third, backup);
+    const made = calls(page);
+    await id(page, 'backup-keys-folder').check();
+    await expect(id(page, 'backup-folder')).toHaveCount(0);
+    await id(page, 'backup-import').click();
+    await expect(dialog(page)).toContainText(messages.en['backup.folderRequired']);
+    expect(made).not.toContain('ImportBackup');
+
+    await id(page, 'backup-folder-pick').click();
+    await expect(id(page, 'backup-folder')).toHaveText(text('backup.folder', third.folderDir));
+    await id(page, 'backup-import').click();
+    await expect(id(page, 'backup-keys-folder-result')).toHaveText(text('backup.keysTo', third.folderDir));
+    await closeModal(page, 'dlg-backup');
+    expect(await readFile(path.join(third.folderDir, 'id_prod'), 'utf8')).toBe(content);
+    expect(existsSync(path.join(third.data, 'keys'))).toBe(false);
+    await openKeys(page);
+    await expect(keyRow(page, 'prod')).toHaveAttribute('data-linked', 'true');
+    await expect(keyRow(page, 'prod').getByTestId('key-path')).toHaveText(path.join(third.folderDir, 'id_prod'));
+    await closeModal(page, 'dlg-keys');
+    await expectSessionKey(page);
+  });
+
+  test('a folder that cannot be used is refused at the form', async ({ page, app }) => {
+    await api(page, 'generateKey', 'work', '');
+    await api(page, 'exportBackup', PASS, true);
+    const [name] = await readdir(app.saveDir);
+    await copyFile(path.join(app.saveDir, name), path.join(app.pickDir, name));
+    await start(page, 's-import');
+    await unlock(page, PASS);
+    await id(page, 'backup-keys-folder').check();
+    await rm(app.folderDir, { recursive: true }); // the dialog answers a folder that is gone
+    await id(page, 'backup-folder-pick').click();
+    await expect(dialog(page)).toContainText(messages.en['backup.folderInvalid']);
+    await expect(id(page, 'backup-folder')).toHaveCount(0);
+    await expect(id(page, 'backup-result')).toHaveCount(0);
+  });
+
+  test('a backup without keys asks for no folder', async ({ page, app }) => {
+    // a key file that is not there is reported as left out
+    await api(page, 'saveSession', { oldId: '', folder: '', name: 's1', host: 'h', identity: '/nonexistent/id' });
+    await start(page, 's-export');
+    await id(page, 'backup-keys').check();
+    await exportWith(page, PASS);
+    await expect(id(page, 'toast').filter({ hasText: text('backup.external', 1) })).toBeVisible();
+    const [name] = await readdir(app.saveDir);
+    await copyFile(path.join(app.saveDir, name), path.join(app.pickDir, name));
+    await start(page, 's-import');
+    await unlock(page, PASS);
+    await expect(id(page, 'backup-preview')).toContainText(messages.en['backup.noKeys']);
+    await expect(id(page, 'backup-keys-app')).toHaveCount(0);
+    await expect(id(page, 'backup-keys-folder')).toHaveCount(0);
+    await id(page, 'backup-import').click();
+    await expect(id(page, 'backup-result')).toBeVisible();
+    await expect(id(page, 'backup-keys-folder-result')).toHaveCount(0);
+  });
+
+  test.describe('with the folder dialog canceled', () => {
+    test.use({ unpack: false });
+
+    test('the choice stays and nothing is said', async ({ page, app }) => {
+      await api(page, 'generateKey', 'work', '');
+      await api(page, 'exportBackup', PASS, true);
+      const [name] = await readdir(app.saveDir);
+      await copyFile(path.join(app.saveDir, name), path.join(app.pickDir, name));
+      await start(page, 's-import');
+      await unlock(page, PASS);
+      const made = calls(page);
+      await id(page, 'backup-keys-folder').check();
+      const answered = page.waitForResponse((r) => r.url().endsWith('/wails/runtime') &&
+        r.request().postDataJSON()?.args?.methodName?.endsWith('.PickBackupFolder'));
+      await id(page, 'backup-folder-pick').click();
+      await answered;
+      await expect(id(page, 'backup-folder-pick')).toBeEnabled();
+      await expect(id(page, 'backup-keys-folder')).toBeChecked();
+      await expect(id(page, 'backup-folder')).toHaveCount(0);
+      await expect(id(page, 'form-error')).toHaveCount(0);
+      expect(made).not.toContain('ImportBackup');
+    });
   });
 });
 

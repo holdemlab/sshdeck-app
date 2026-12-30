@@ -11,20 +11,24 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"golang.org/x/crypto/argon2"
 	"golang.org/x/crypto/chacha20poly1305"
+	"golang.org/x/crypto/ssh"
 	"gopkg.in/yaml.v3"
 
 	"github.com/holdemlab/sshdeck-core/config"
@@ -62,7 +66,7 @@ type ExportResult struct {
 	Saved        bool   `json:"saved"`
 	Fetch        string `json:"fetch"`        // "" or the path the platform fetches once
 	Keys         int    `json:"keys"`         // private keys inside
-	ExternalKeys int    `json:"externalKeys"` // identities that are files outside the app
+	ExternalKeys int    `json:"externalKeys"` // key files outside the app that are not inside
 }
 
 // BackupFile is the picked, still encrypted file.
@@ -94,6 +98,12 @@ type ImportResult struct {
 	MissingKeys   []string `json:"missingKeys"`
 	// added sessions that had no jump host and take one set on this device
 	JumpFromDevice []string `json:"jumpFromDevice"`
+	KeysFolder     string   `json:"keysFolder"` // "" or the folder the keys were unpacked into
+}
+
+// BackupFolder is the folder chosen to unpack the keys of a backup into.
+type BackupFolder struct {
+	Path string `json:"path"`
 }
 
 type backupKey struct {
@@ -235,9 +245,11 @@ func decodeTree(text []byte) (*config.Config, error) {
 	return &c, nil
 }
 
-func sameSession(a, b *config.Session) bool {
+// sameSession compares two sessions, their identities as key names them.
+func sameSession(a, b *config.Session, key func(string) string) bool {
 	x, y := *a, *b
 	x.Forwards, y.Forwards = nil, nil
+	x.Identity, y.Identity = key(x.Identity), key(y.Identity)
 	return reflect.DeepEqual(x, y) && slices.Equal(a.Forwards, b.Forwards)
 }
 
@@ -258,7 +270,7 @@ func inherit(parent, child config.Defaults) config.Defaults {
 // src and would not inherit at the same place in dst. It returns the sessions
 // that will take a jump host of dst though they had none: the tree cannot say
 // "no jump host".
-func carryLogin(dst, src *config.Config) (fromDevice map[*config.Session]bool) {
+func carryLogin(dst, src *config.Config, key func(string) string) (fromDevice map[*config.Session]bool) {
 	fromDevice = map[*config.Session]bool{}
 	var walk func(want, here config.Defaults, have, from []*config.Folder, sessions []*config.Session)
 	walk = func(want, here config.Defaults, have, from []*config.Folder, sessions []*config.Session) {
@@ -273,7 +285,7 @@ func carryLogin(dst, src *config.Config) (fromDevice map[*config.Session]bool) {
 			if s.Jump == "" && w.Jump != here.Jump {
 				s.Jump = w.Jump
 			}
-			if s.Identity == "" && w.Identity != here.Identity {
+			if s.Identity == "" && key(w.Identity) != key(here.Identity) {
 				s.Identity = w.Identity
 			}
 			if w.Jump == "" && here.Jump != "" {
@@ -323,7 +335,7 @@ type fileSession struct {
 
 // presentName is the name of the session of dst that is f: the same name, or a
 // numbered one that src does not use itself, with everything else equal.
-func presentName(dst, src *config.Config, f *fileSession) (string, bool) {
+func presentName(dst, src *config.Config, f *fileSession, key func(string) string) (string, bool) {
 	list := dst.Sessions
 	if len(f.path) > 0 {
 		folder := dst.FolderAt(f.path)
@@ -345,7 +357,7 @@ func presentName(dst, src *config.Config, f *fileSession) (string, bool) {
 		}
 		as := *f.s
 		as.Name = o.Name
-		if sameSession(o, &as) && (best == "" || number < lowest) {
+		if sameSession(o, &as, key) && (best == "" || number < lowest) {
 			best, lowest = o.Name, number
 		}
 	}
@@ -353,12 +365,13 @@ func presentName(dst, src *config.Config, f *fileSession) (string, bool) {
 }
 
 // mergeTree adds what src has and dst lacks. No session or folder of dst
-// changes; the top level takes login values only while dst has no session.
-func mergeTree(dst, src *config.Config) (added, renamed int, jumpFromDevice []string) {
+// changes; the top level takes login values only while dst has no session. key
+// says which identities are the same one.
+func mergeTree(dst, src *config.Config, key func(string) string) (added, renamed int, jumpFromDevice []string) {
 	if countSessions(dst) == 0 {
 		dst.Defaults = inherit(src.Defaults, dst.Defaults)
 	}
-	fromDevice := carryLogin(dst, src)
+	fromDevice := carryLogin(dst, src, key)
 
 	original := map[*config.Defaults]string{}
 	eachDefaults(src, func(d *config.Defaults) { original[d] = d.Jump })
@@ -397,7 +410,7 @@ func mergeTree(dst, src *config.Config) (added, renamed int, jumpFromDevice []st
 			if f.new {
 				continue
 			}
-			name, have := presentName(dst, src, f)
+			name, have := presentName(dst, src, f, key)
 			if !have {
 				name = f.s.Name
 			}
@@ -480,7 +493,7 @@ func (s *Service) portable(identity string) string {
 func (s *Service) externalKeys(tree *config.Config, identities []string, book []keyEntry) int {
 	seen := map[string]bool{}
 	add := func(id string) {
-		if id != "" && !strings.HasPrefix(id, keyRef) {
+		if _, stored := s.storedKey(id); !stored && id != "" && !strings.HasPrefix(id, keyRef) {
 			seen[filepath.Clean(config.ExpandHome(id))] = true
 		}
 	}
@@ -558,6 +571,147 @@ func (s *Service) storeKeys() ([]backupKey, error) {
 	return out, nil
 }
 
+// --- key files outside the app -----------------------------------------------
+
+// readOutsideKey reads a private key file of the user's and its public half.
+func readOutsideKey(path string) (k backupKey, ok bool) {
+	data, err := readLimited(path)
+	if err != nil || len(data) > MaxKeyFile {
+		return k, false
+	}
+	if _, err := parseKey(data); err != nil {
+		return k, false
+	}
+	pub, err := readLimited(path + ".pub")
+	if err != nil || len(pub) > MaxKeyFile {
+		pub = nil
+	}
+	return backupKey{Private: string(data), Public: string(pub)}, true
+}
+
+// namedIdentities lists what names a key file here: the files used where they
+// lie, then the sessions and folders, then the settings.
+func namedIdentities(tree *config.Config, identities []string, book []keyEntry) (ids []string) {
+	for _, e := range book {
+		if e.Linked {
+			ids = append(ids, e.Path)
+		}
+	}
+	eachDefaults(tree, func(d *config.Defaults) { ids = append(ids, d.Identity) })
+	return append(ids, identities...)
+}
+
+// outsideKeys reads the key files outside the app that the list of keys, the
+// tree and the settings name, and gives each a name that is free in the store.
+// refs maps the path of a file that was read to the reference that stands for
+// it. s.keyMu is held.
+func (s *Service) outsideKeys(tree *config.Config, identities []string, book []keyEntry) (keys []backupKey, refs map[string]string) {
+	refs = map[string]string{}
+	used := takenNames(s.keysDir())
+	for _, id := range namedIdentities(tree, identities, book) {
+		path := filepath.Clean(config.ExpandHome(id))
+		if _, stored := s.storedKey(path); stored || refs[path] != "" || strings.HasPrefix(id, keyRef) || !filepath.IsAbs(path) {
+			continue
+		}
+		k, ok := readOutsideKey(path)
+		if !ok {
+			continue
+		}
+		base := fileKeyName(filepath.Base(path))
+		for i := 1; i <= 99; i++ {
+			name := suffixed(base, i)
+			if checkKeyName(name) == nil && !used[strings.ToLower(name)] && !s.taken(name) {
+				k.Name, used[strings.ToLower(name)], refs[path] = name, true, keyRef+name
+				keys = append(keys, k)
+				break
+			}
+		}
+	}
+	return keys, refs
+}
+
+// --- keys this device has ----------------------------------------------------
+
+// knownKey is a key file of this device with the bytes of a key of a backup.
+type knownKey struct {
+	ref  string // for sessions and settings, as this device writes it
+	path string // for keys.yaml
+}
+
+// deviceKeys are the private key files this device knows: those of the store,
+// the files used where they lie and those sessions and settings name.
+type deviceKeys struct {
+	private map[string]string // path → private key, without trailing newlines
+	first   map[string]string // private key → the first path with it
+	written map[string]string // path → the first way it is written here
+}
+
+// identity is the same for two identities that are one key: the same text, the
+// same file, or known files with the same private key.
+func (d deviceKeys) identity(id string) string {
+	if id == "" {
+		return ""
+	}
+	path := filepath.Clean(config.ExpandHome(id))
+	if private, ok := d.private[path]; ok {
+		return "\x00" + private // no path starts so
+	}
+	return path
+}
+
+// deviceKeys reads them; what cannot be read is not known. s.keyMu, s.treeMu
+// and s.mu are held.
+func (s *Service) deviceKeys() deviceKeys {
+	d := deviceKeys{private: map[string]string{}, first: map[string]string{}, written: map[string]string{}}
+	tree, err := s.loadTree()
+	if err != nil {
+		tree = &config.Config{} // "replace" overwrites a broken one; "merge" reports it
+	}
+	for _, id := range namedIdentities(tree, s.settings.Identities, nil) {
+		if path := filepath.Clean(config.ExpandHome(id)); d.written[path] == "" {
+			d.written[path] = id
+		}
+	}
+	var paths []string
+	entries, _ := os.ReadDir(s.keysDir()) // a store that cannot be listed has no known key
+	for _, e := range entries {
+		if checkKeyName(e.Name()) == nil {
+			paths = append(paths, filepath.Join(s.keysDir(), e.Name()))
+		}
+	}
+	for _, id := range namedIdentities(tree, s.settings.Identities, s.keyBook()) {
+		if path := filepath.Clean(config.ExpandHome(id)); filepath.IsAbs(path) {
+			paths = append(paths, path)
+		}
+	}
+	for _, path := range paths {
+		if k, ok := readOutsideKey(path); ok {
+			private := strings.TrimRight(k.Private, "\n")
+			d.private[path] = private
+			d.first[private] = cmp.Or(d.first[private], path)
+		}
+	}
+	return d
+}
+
+// knownKeys finds, by the name in the backup, the keys that need not be written
+// into the store because this device has a file with their bytes.
+func (s *Service) knownKeys(keys []backupKey, d deviceKeys) map[string]knownKey {
+	known := map[string]knownKey{}
+	for _, k := range keys {
+		private := strings.TrimRight(k.Private, "\n")
+		// A store key of the same name goes before another with the same bytes.
+		path := filepath.Join(s.keysDir(), k.Name)
+		if d.private[path] != private {
+			path = d.first[private]
+		}
+		if path != "" {
+			known[k.Name] = knownKey{ref: cmp.Or(d.written[path], path), path: s.portable(path)}
+		}
+	}
+	return known
+}
+
 // --- export ------------------------------------------------------------------
 
 // snapshotBackup is the plaintext of a backup, read in one piece.
@@ -579,7 +733,25 @@ func (s *Service) snapshotBackup(includeKeys bool) (p backupPayload, external in
 	if err != nil {
 		return p, 0, err
 	}
-	external = s.externalKeys(tree, settings.Identities, book) // stored keys are "@keys/" by now
+	keys := []backupKey{}
+	if includeKeys {
+		if keys, err = s.storeKeys(); err != nil {
+			return p, 0, err
+		}
+		outside, refs := s.outsideKeys(tree, settings.Identities, book)
+		keys = append(keys, outside...)
+		portable := func(id string) string {
+			return cmp.Or(refs[filepath.Clean(config.ExpandHome(id))], id)
+		}
+		eachDefaults(tree, func(d *config.Defaults) { d.Identity = portable(d.Identity) })
+		for i, id := range settings.Identities {
+			settings.Identities[i] = portable(id)
+		}
+		for i := range book {
+			book[i].Path = portable(book[i].Path)
+		}
+	}
+	external = s.externalKeys(tree, settings.Identities, book) // what is in the file is "@keys/" by now
 	sessions, err := encodeTree(tree)
 	if err != nil {
 		return p, 0, wrap(CodeInternal, err)
@@ -592,12 +764,6 @@ func (s *Service) snapshotBackup(includeKeys bool) (p backupPayload, external in
 	if err != nil {
 		return p, 0, err
 	}
-	keys := []backupKey{}
-	if includeKeys {
-		if keys, err = s.storeKeys(); err != nil {
-			return p, 0, err
-		}
-	}
 	return backupPayload{
 		Format: backupFormat, App: Version, Created: time.Now().UTC().Format(time.RFC3339), Platform: s.platform,
 		Settings: raw, Sessions: string(sessions), KnownHosts: string(hosts), Keys: keys, KeyBook: book,
@@ -605,7 +771,8 @@ func (s *Service) snapshotBackup(includeKeys bool) (p backupPayload, external in
 }
 
 // ExportBackup writes the settings, the session tree, the known hosts and,
-// when asked, the private keys of the store into one encrypted file.
+// when asked, the private keys of the store and the key files outside the app
+// that are in use into one encrypted file.
 func (s *Service) ExportBackup(passphrase string, includeKeys bool) (ExportResult, error) {
 	if utf8.RuneCountInString(passphrase) < MinBackupPass {
 		return ExportResult{}, invalidField("passphrase", "at least %d characters", MinBackupPass)
@@ -659,7 +826,7 @@ func (s *Service) ExportBackup(passphrase string, includeKeys bool) (ExportResul
 func (s *Service) setPending(data []byte) {
 	s.backupMu.Lock()
 	defer s.backupMu.Unlock()
-	s.pending, s.opened = data, nil
+	s.pending, s.opened, s.folder = data, nil, ""
 }
 
 // CloseBackup forgets the picked backup and what was decrypted from it.
@@ -784,7 +951,7 @@ func hasEntry(keys []backupKey, name string) bool {
 func (s *Service) UnlockBackup(passphrase string) (BackupPreview, error) {
 	s.backupMu.Lock()
 	defer s.backupMu.Unlock()
-	s.opened = nil
+	s.opened, s.folder = nil, ""
 	if s.pending == nil {
 		return BackupPreview{}, errf(CodeNotFound, "no backup file is open")
 	}
@@ -826,26 +993,115 @@ func (s *Service) UnlockBackup(passphrase string) (BackupPreview, error) {
 	return p, nil
 }
 
-// planKeys decides where each key of the backup goes: a free name, or the
-// name that already holds the same bytes. s.keyMu is held.
-func (s *Service) planKeys(keys []backupKey) (names map[string]string, write []backupKey, err error) {
+// takenNames are the key names dir uses, in lower case: Windows and macOS do
+// not tell "ID" from "id".
+func takenNames(dir string) map[string]bool {
+	entries, _ := os.ReadDir(dir) // what cannot be listed is still checked by name
+	names := map[string]bool{}
+	for _, e := range entries {
+		names[strings.TrimSuffix(strings.ToLower(e.Name()), ".pub")] = true
+	}
+	return names
+}
+
+// sshReads are the files OpenSSH reads by itself from ~/.ssh.
+var sshReads = []string{"config", "authorized_keys", "authorized_keys2", "known_hosts", "known_hosts2", "environment", "rc"}
+
+// readBySSH reports whether a file of this name could be one of sshReads.
+// Windows drops trailing dots.
+func readBySSH(name string) bool {
+	return slices.ContainsFunc(sshReads, func(n string) bool { return strings.EqualFold(n, strings.TrimRight(name, ".")) })
+}
+
+// pemKey is the first PEM block of data, the one that is the key, encoded anew:
+// no text around it and only the headers of an encrypted key. "" if there is
+// none such.
+func pemKey(data []byte) string {
+	block, _ := pem.Decode(data)
+	if block == nil || !slices.Contains(pemTypes, block.Type) {
+		return ""
+	}
+	headers := map[string]string{}
+	if v, ok := block.Headers["Proc-Type"]; ok {
+		if v != "4,ENCRYPTED" || !dekInfo.MatchString(block.Headers["DEK-Info"]) {
+			return ""
+		}
+		headers["Proc-Type"], headers["DEK-Info"] = v, block.Headers["DEK-Info"]
+	}
+	return string(pem.EncodeToMemory(&pem.Block{Type: block.Type, Headers: headers, Bytes: block.Bytes}))
+}
+
+var (
+	pemTypes = []string{"OPENSSH PRIVATE KEY", "PRIVATE KEY", "RSA PRIVATE KEY", "EC PRIVATE KEY", "DSA PRIVATE KEY"}
+	dekInfo  = regexp.MustCompile(`^[A-Za-z0-9-]+,[0-9A-Fa-f]+$`)
+)
+
+// publicLine is line written anew if it is one authorized_keys line without
+// options, else "".
+func publicLine(line string) string {
+	line = strings.TrimRight(line, "\r\n")
+	if strings.ContainsAny(line, "\r\n") {
+		return ""
+	}
+	key, comment, options, _, err := ssh.ParseAuthorizedKey([]byte(line))
+	if err != nil || len(options) > 0 || !utf8.ValidString(comment) ||
+		strings.ContainsFunc(comment, func(r rune) bool { return !unicode.IsPrint(r) }) {
+		return ""
+	}
+	out := strings.TrimSuffix(string(ssh.MarshalAuthorizedKey(key)), "\n")
+	if comment != "" {
+		out += " " + comment
+	}
+	return out + "\n"
+}
+
+// unpackable are the keys as they may be written into a folder of the user's,
+// where other programs read files: the author of a backup chooses no text there.
+func unpackable(keys []backupKey) ([]backupKey, error) {
+	out := make([]backupKey, len(keys))
+	for i, k := range keys {
+		private := pemKey([]byte(k.Private))
+		if private == "" {
+			return nil, errf(CodeBackup, "invalid backup: %q is not a private key that can be unpacked", k.Name)
+		}
+		out[i] = backupKey{Name: k.Name, Private: private, Public: publicLine(k.Public)}
+	}
+	return out, nil
+}
+
+// planKeys decides where in dir each key of the backup goes: a free name, or
+// the name that already holds the same bytes. In a folder the user picked, the
+// keys are unpackable ones, compared as such, and no name is one ssh reads.
+// s.keyMu is held.
+func planKeys(dir string, keys []backupKey, picked bool) (names map[string]string, write []backupKey, err error) {
 	names = map[string]string{}
+	used := takenNames(dir)
 	reserved := map[string]bool{}
+	same := func(have []byte, private string) bool {
+		if picked {
+			return pemKey(have) == private
+		}
+		return strings.TrimRight(string(have), "\n") == strings.TrimRight(private, "\n")
+	}
 next:
 	for _, k := range keys {
 		for i := 1; i <= 99; i++ {
 			name := suffixed(k.Name, i)
-			if reserved[name] || checkKeyName(name) != nil {
+			lower := strings.ToLower(name)
+			if reserved[lower] || checkKeyName(name) != nil || picked && readBySSH(name) {
 				continue
 			}
-			if !s.taken(name) {
-				names[k.Name], reserved[name] = name, true
+			if !takenIn(dir, name) {
+				if used[lower] {
+					continue // taken under another case
+				}
+				names[k.Name], reserved[lower] = name, true
 				write = append(write, backupKey{Name: name, Private: k.Private, Public: k.Public})
 				continue next
 			}
-			have, err := readLimited(filepath.Join(s.keysDir(), name))
-			if err == nil && strings.TrimRight(string(have), "\n") == strings.TrimRight(k.Private, "\n") {
-				names[k.Name], reserved[name] = name, true
+			have, err := readLimited(filepath.Join(dir, name))
+			if err == nil && same(have, k.Private) {
+				names[k.Name], reserved[lower] = name, true
 				continue next
 			}
 		}
@@ -881,10 +1137,19 @@ func mergeKnownHosts(have, add []byte) (out []byte, added, conflicts int) {
 	return out, added, conflicts
 }
 
+// networkPath reports a path such as \\server\share: reading it would make the
+// device contact whoever a backup names.
+func networkPath(path string) bool {
+	return len(path) > 1 && strings.ContainsRune(`/\`, rune(path[0])) && strings.ContainsRune(`/\`, rune(path[1]))
+}
+
 // mergeKeyBook adds the key names and the files used in place of the backup to
-// those of this device, which win. names and written come from planKeys.
-// s.keyMu is held.
-func (s *Service) mergeKeyBook(p backupPayload, names map[string]string, written []backupKey) (book []keyEntry, changed bool, err error) {
+// those of this device, which win. names and written come from planKeys for
+// folder, "" being the store, and known are the keys that need no writing. The
+// keys unpacked into a folder are listed as used where they lie. s.keyMu is
+// held.
+func (s *Service) mergeKeyBook(p backupPayload, folder string, names map[string]string, written []backupKey,
+	known map[string]knownKey) (book []keyEntry, changed bool, err error) {
 	local, err := s.wholeKeyBook()
 	if err != nil {
 		return nil, false, err
@@ -892,17 +1157,27 @@ func (s *Service) mergeKeyBook(p backupPayload, names map[string]string, written
 	// A name left behind here does not go to a key that this import creates.
 	book = slices.DeleteFunc(slices.Clone(local), func(e keyEntry) bool {
 		file, ok := strings.CutPrefix(e.Path, keyRef)
-		return ok && hasEntry(written, file)
+		return ok && folder == "" && hasEntry(written, file)
 	})
 	for _, e := range p.KeyBook {
 		if file, ok := strings.CutPrefix(e.Path, keyRef); ok {
-			if final, inFile := names[file]; inFile {
-				file = final
-			} else if !s.hasKey(file) {
+			final, inFile := names[file]
+			have, isKnown := known[file]
+			switch {
+			case isKnown:
+				e.Path = have.path
+				e.Linked = e.Linked && !strings.HasPrefix(have.path, keyRef)
+			case inFile && folder != "":
+				e.Path, e.Linked = filepath.Join(folder, final), true
+			case inFile:
+				e.Path, e.Linked = keyRef+final, false
+			case s.hasKey(file):
+				e.Linked = false
+			default:
 				continue
 			}
-			e.Path, e.Linked = keyRef+file, false
-		} else if p.Platform != s.platform || !filepath.IsAbs(e.Path) || filepath.Clean(e.Path) != e.Path {
+		} else if p.Platform != s.platform || networkPath(e.Path) || !filepath.IsAbs(e.Path) ||
+			filepath.Clean(e.Path) != e.Path {
 			continue
 		}
 		if entryAt(book, e.Path) >= 0 {
@@ -913,6 +1188,14 @@ func (s *Service) mergeKeyBook(p backupPayload, names map[string]string, written
 		}
 		if (e.Linked || e.Name != "") && len(book) < MaxKeyEntries {
 			book = append(book, e)
+		}
+	}
+	if folder != "" {
+		for _, k := range p.Keys {
+			path := filepath.Join(folder, names[k.Name])
+			if entryAt(book, path) < 0 && len(book) < MaxKeyEntries {
+				book = append(book, keyEntry{Path: path, Linked: true})
+			}
 		}
 	}
 	return book, !slices.Equal(local, book), nil
@@ -962,10 +1245,70 @@ func createFile(path string, data []byte) error {
 	return err
 }
 
+// PickBackupFolder asks for the folder to unpack the keys of the unlocked
+// backup into and keeps it: the page never names it.
+func (s *Service) PickBackupFolder() (BackupFolder, error) {
+	if s.opts.PickFolder == nil {
+		return BackupFolder{}, errf(CodeUnsupported, "no folder picker")
+	}
+	s.backupMu.Lock()
+	opened := s.opened
+	s.backupMu.Unlock()
+	if opened == nil {
+		return BackupFolder{}, errf(CodeNotFound, "no unlocked backup")
+	}
+	path, err := s.opts.PickFolder() // no lock: the dialog may stay open for long
+
+	s.backupMu.Lock()
+	defer s.backupMu.Unlock()
+	switch {
+	case s.opened != opened:
+		return BackupFolder{}, errf(CodeNotFound, "no unlocked backup")
+	case err != nil:
+		return BackupFolder{}, wrap(CodeIO, err)
+	case path == "":
+		return BackupFolder{}, errf(CodeCanceled, "no folder chosen")
+	case !filepath.IsAbs(path):
+		return BackupFolder{}, invalidField("folder", "not an absolute path")
+	}
+	path = filepath.Clean(path)
+	if st, err := os.Stat(path); err != nil || !st.IsDir() {
+		return BackupFolder{}, invalidField("folder", "not an existing folder")
+	}
+	if within(path, s.dir) {
+		return BackupFolder{}, invalidField("folder", "inside the app's own folder")
+	}
+	s.folder = path
+	return BackupFolder{Path: path}, nil
+}
+
+// within reports whether path is dir or lies below it, whatever links lead
+// there.
+func within(path, dir string) bool {
+	own, err := os.Stat(dir)
+	if err != nil {
+		return false
+	}
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		path = real
+	}
+	for {
+		if st, err := os.Stat(path); err == nil && os.SameFile(st, own) {
+			return true
+		}
+		parent := filepath.Dir(path)
+		if parent == path {
+			return false
+		}
+		path = parent
+	}
+}
+
 // ImportBackup applies the unlocked backup: "merge" adds to what is here,
 // "replace" takes the settings and the session tree of the file. Known hosts
-// and keys are only ever added. A failed write leaves the earlier state.
-func (s *Service) ImportBackup(mode string) (ImportResult, error) {
+// and keys are only ever added: to the store, or with intoFolder to the folder
+// of PickBackupFolder. A failed write leaves the earlier state.
+func (s *Service) ImportBackup(mode string, intoFolder bool) (ImportResult, error) {
 	s.backupMu.Lock()
 	defer s.backupMu.Unlock()
 	if s.opened == nil {
@@ -974,22 +1317,29 @@ func (s *Service) ImportBackup(mode string) (ImportResult, error) {
 	if mode != "merge" && mode != "replace" {
 		return ImportResult{}, invalidField("mode", "use merge or replace")
 	}
+	folder := ""
+	if intoFolder && len(s.opened.payload.Keys) > 0 {
+		if folder = s.folder; folder == "" {
+			return ImportResult{}, errf(CodeNotFound, "no folder is chosen")
+		}
+	}
 	// The content is parsed again, so that a failed attempt can be repeated.
 	u := *s.opened
 	tree, err := decodeTree([]byte(u.payload.Sessions))
 	if err != nil {
 		return ImportResult{}, wrap(CodeInternal, err)
 	}
-	res, err := s.apply(mode, u.payload, u.settings, tree)
+	res, err := s.apply(mode, folder, u.payload, u.settings, tree)
 	if err != nil {
 		return ImportResult{}, err
 	}
-	s.pending, s.opened = nil, nil
+	s.pending, s.opened, s.folder = nil, nil, ""
 	return res, nil
 }
 
-// apply prepares every file and then writes them.
-func (s *Service) apply(mode string, p backupPayload, settings Settings, tree *config.Config) (res ImportResult, err error) {
+// apply prepares every file and then writes them. The keys go into folder, ""
+// being the store.
+func (s *Service) apply(mode, folder string, p backupPayload, settings Settings, tree *config.Config) (res ImportResult, err error) {
 	replace := mode == "replace"
 	s.keyMu.Lock()
 	defer s.keyMu.Unlock()
@@ -998,11 +1348,23 @@ func (s *Service) apply(mode string, p backupPayload, settings Settings, tree *c
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	names, newKeys, err := s.planKeys(p.Keys)
+	target := cmp.Or(folder, s.keysDir())
+	device := s.deviceKeys()
+	// A picked folder gets every key: the user asked for the files to be there.
+	var known map[string]knownKey
+	keys := p.Keys
+	if folder == "" {
+		known = s.knownKeys(keys, device)
+		keys = slices.DeleteFunc(slices.Clone(keys), func(k backupKey) bool { _, ok := known[k.Name]; return ok })
+	} else if keys, err = unpackable(keys); err != nil {
+		return res, err
+	}
+	names, newKeys, err := planKeys(target, keys, folder != "")
 	if err != nil {
 		return res, err
 	}
 	res.Keys, res.MissingKeys, res.JumpFromDevice = len(newKeys), []string{}, []string{}
+	res.KeysFolder = folder
 
 	var refs []string
 	if replace {
@@ -1011,7 +1373,8 @@ func (s *Service) apply(mode string, p backupPayload, settings Settings, tree *c
 		refs = keyRefs(tree, nil)
 	}
 	for _, name := range refs {
-		if _, ok := names[name]; !ok && !s.hasKey(name) {
+		_, written := names[name]
+		if _, ok := known[name]; !ok && !written && !s.hasKey(name) {
 			res.MissingKeys = append(res.MissingKeys, labelOf(p.KeyBook, keyRef+name, name))
 		}
 	}
@@ -1020,8 +1383,11 @@ func (s *Service) apply(mode string, p backupPayload, settings Settings, tree *c
 		if !ok {
 			return id
 		}
+		if have, ok := known[name]; ok {
+			return have.ref
+		}
 		if final, ok := names[name]; ok {
-			name = final
+			return filepath.Join(target, final)
 		}
 		return filepath.Join(s.keysDir(), name)
 	}
@@ -1036,7 +1402,7 @@ func (s *Service) apply(mode string, p backupPayload, settings Settings, tree *c
 		return err
 	}
 
-	book, changed, err := s.mergeKeyBook(p, names, newKeys)
+	book, changed, err := s.mergeKeyBook(p, folder, names, newKeys, known)
 	if err != nil {
 		return res, err
 	}
@@ -1071,7 +1437,7 @@ func (s *Service) apply(mode string, p backupPayload, settings Settings, tree *c
 		}
 		before, top := countFolders(result.Folders), result.Defaults
 		var jumps []string
-		res.Sessions, res.Renamed, jumps = mergeTree(result, tree)
+		res.Sessions, res.Renamed, jumps = mergeTree(result, tree, device.identity)
 		res.JumpFromDevice = append(res.JumpFromDevice, jumps...)
 		// A tree nothing changed in keeps its bytes.
 		write = res.Sessions > 0 || countFolders(result.Folders) != before || result.Defaults != top
@@ -1121,13 +1487,14 @@ func (s *Service) apply(mode string, p backupPayload, settings Settings, tree *c
 			os.Remove(path)
 		}
 	}()
-	if len(newKeys) > 0 {
+	// A chosen folder is never created: it is there, or writing into it fails.
+	if folder == "" && len(newKeys) > 0 {
 		if err := s.makeKeysDir(); err != nil {
 			return res, err
 		}
 	}
 	for _, k := range newKeys {
-		path := filepath.Join(s.keysDir(), k.Name)
+		path := filepath.Join(target, k.Name)
 		if err := createFile(path, []byte(k.Private)); err != nil {
 			return res, wrap(CodeIO, err)
 		}

@@ -109,7 +109,7 @@ func (d *device) unlock(data []byte) app.BackupPreview {
 func (d *device) restore(data []byte, mode string) app.ImportResult {
 	d.t.Helper()
 	d.unlock(data)
-	return must(d.svc.ImportBackup(mode))(d.t)
+	return must(d.svc.ImportBackup(mode, false))(d.t)
 }
 
 // snapshot is every file of the data directory with its bytes.
@@ -236,7 +236,7 @@ func TestBackupRoundTrip(t *testing.T) {
 
 	before := snapshot(t, src.dir)
 	out := must(src.svc.ExportBackup(passphrase, true))(t)
-	if !out.Saved || out.Fetch != "" || out.Keys != 1 || out.ExternalKeys != 1 || out.Name != src.name ||
+	if !out.Saved || out.Fetch != "" || out.Keys != 2 || out.ExternalKeys != 0 || out.Name != src.name ||
 		!regexp.MustCompile(`^sshdeck-backup-\d{8}-\d{6}\.sshdeck$`).MatchString(out.Name) {
 		t.Errorf("ExportBackup = %+v", out)
 	}
@@ -254,8 +254,9 @@ func TestBackupRoundTrip(t *testing.T) {
 		t.Errorf("header parameters %v %d, want Options.KDF", got, data[18])
 	}
 	inside := unseal(t, data)
-	if inside.Format != 1 || inside.App != app.Version || inside.Platform != "linux" || len(inside.Keys) != 1 ||
-		inside.Keys[0].Name != "work" || inside.Keys[0].Private != string(read(t, k.Path)) || inside.Keys[0].Public == "" {
+	if inside.Format != 1 || inside.App != app.Version || inside.Platform != "linux" || len(inside.Keys) != 2 ||
+		inside.Keys[0].Name != "work" || inside.Keys[0].Private != string(read(t, k.Path)) || inside.Keys[0].Public == "" ||
+		inside.Keys[1] != (payloadKey{Name: "outside_key", Private: external}) {
 		t.Errorf("payload = %+v", inside)
 	}
 	if _, err := time.Parse(time.RFC3339, inside.Created); err != nil || !strings.HasSuffix(inside.Created, "Z") {
@@ -264,8 +265,9 @@ func TestBackupRoundTrip(t *testing.T) {
 	if !strings.Contains(inside.Sessions, "@keys/work") || strings.Contains(inside.Sessions, src.dir) {
 		t.Errorf("stored keys must be written as @keys/<name>:\n%s", inside.Sessions)
 	}
-	if strings.Contains(inside.Sessions+inside.KnownHosts, strings.Split(external, "\n")[1]) {
-		t.Error("a key file outside the app was read into the backup")
+	// the key file outside the app travels too, under a name of the store
+	if !strings.Contains(inside.Sessions, "@keys/outside_key") || strings.Contains(inside.Sessions, outside) {
+		t.Errorf("the outside key must be written as @keys/<name>:\n%s", inside.Sessions)
 	}
 
 	dst := newDevice(t, freshDir(t))
@@ -276,17 +278,17 @@ func TestBackupRoundTrip(t *testing.T) {
 	}
 	p := must(dst.svc.UnlockBackup(passphrase))(t)
 	if p.Platform != "linux" || p.App != app.Version || p.Created != inside.Created || p.Folders != 1 || p.Sessions != 2 ||
-		p.KnownHosts != 1 || !slices.Equal(p.Keys, []string{"work"}) || len(p.MissingKeys) != 0 || p.ExternalKeys != 1 {
+		p.KnownHosts != 1 || !slices.Equal(p.Keys, []string{"work", "outside_key"}) || len(p.MissingKeys) != 0 || p.ExternalKeys != 0 {
 		t.Errorf("preview = %+v", p)
 	}
 	if got := files(t, dst.dir); len(got) != 0 {
 		t.Errorf("unlocking wrote %v", got)
 	}
-	r := must(dst.svc.ImportBackup("merge"))(t)
-	if r.Sessions != 2 || r.Renamed != 0 || r.KnownHosts != 1 || r.HostConflicts != 0 || r.Keys != 1 || len(r.MissingKeys) != 0 {
+	r := must(dst.svc.ImportBackup("merge", false))(t)
+	if r.Sessions != 2 || r.Renamed != 0 || r.KnownHosts != 1 || r.HostConflicts != 0 || r.Keys != 2 || len(r.MissingKeys) != 0 || r.KeysFolder != "" {
 		t.Errorf("ImportBackup = %+v", r)
 	}
-	_, err = dst.svc.ImportBackup("merge")
+	_, err = dst.svc.ImportBackup("merge", false)
 	wantCode(t, err, app.CodeNotFound) // the pending backup is dropped
 	_, err = dst.svc.UnlockBackup(passphrase)
 	wantCode(t, err, app.CodeNotFound)
@@ -299,6 +301,10 @@ func TestBackupRoundTrip(t *testing.T) {
 		t.Error("the key files differ")
 	}
 	wantMode(t, moved, 0o600)
+	if got, ok := dst.config().Find("lab/ext"); !ok || got.Identity != dst.path("keys", "outside_key") ||
+		string(read(t, got.Identity)) != external {
+		t.Errorf("the outside key = %+v", got)
+	}
 	noSecretOnDisk(t, dst.dir, passphrase)
 
 	// no question at all: the host is known and the stored key is used
@@ -345,7 +351,7 @@ func TestBackupWithoutKeys(t *testing.T) {
 	if p := dst.unlock(src.saved); len(p.Keys) != 0 || !slices.Equal(p.MissingKeys, []string{"work"}) {
 		t.Errorf("preview = %+v", p)
 	}
-	r := must(dst.svc.ImportBackup("replace"))(t)
+	r := must(dst.svc.ImportBackup("replace", false))(t)
 	if r.Keys != 0 || !slices.Equal(r.MissingKeys, []string{"work"}) {
 		t.Errorf("result = %+v", r)
 	}
@@ -495,7 +501,7 @@ func TestDamagedBackupAndWrongPassphrase(t *testing.T) {
 		if _, err := d.svc.UnlockBackup(passphrase); app.CodeOf(err) != app.CodePassphrase {
 			t.Errorf("%s: %v, want E_PASSPHRASE", name, err)
 		}
-		_, err := d.svc.ImportBackup("merge")
+		_, err := d.svc.ImportBackup("merge", false)
 		wantCode(t, err, app.CodeNotFound)
 	}
 	check(t, d.open(good))
@@ -552,7 +558,7 @@ func TestInvalidBackupContent(t *testing.T) {
 			check(t, d.open(data))
 			_, err := d.svc.UnlockBackup(passphrase)
 			wantCode(t, err, app.CodeBackup)
-			_, err = d.svc.ImportBackup("replace")
+			_, err = d.svc.ImportBackup("replace", false)
 			wantCode(t, err, app.CodeNotFound)
 		})
 	}
@@ -571,24 +577,24 @@ func TestPendingBackup(t *testing.T) {
 	check(t, d.svc.CloseBackup())
 	_, err := d.svc.UnlockBackup(passphrase)
 	wantCode(t, err, app.CodeNotFound)
-	_, err = d.svc.ImportBackup("merge")
+	_, err = d.svc.ImportBackup("merge", false)
 	wantCode(t, err, app.CodeNotFound)
 
 	check(t, d.open(data))
-	_, err = d.svc.ImportBackup("merge") // not unlocked
+	_, err = d.svc.ImportBackup("merge", false) // not unlocked
 	wantCode(t, err, app.CodeNotFound)
 	must(d.svc.UnlockBackup(passphrase))(t)
-	_, err = d.svc.ImportBackup("overwrite")
+	_, err = d.svc.ImportBackup("overwrite", false)
 	wantCode(t, err, app.CodeInvalid)
 	check(t, d.svc.CloseBackup())
-	_, err = d.svc.ImportBackup("merge")
+	_, err = d.svc.ImportBackup("merge", false)
 	wantCode(t, err, app.CodeNotFound)
 	_, err = d.svc.UnlockBackup(passphrase)
 	wantCode(t, err, app.CodeNotFound)
 
 	d.unlock(data)
 	check(t, d.svc.ServiceShutdown())
-	_, err = d.svc.ImportBackup("merge")
+	_, err = d.svc.ImportBackup("merge", false)
 	wantCode(t, err, app.CodeNotFound)
 }
 
@@ -694,7 +700,7 @@ func TestImportMerge(t *testing.T) {
 
 	broken := newDevice(t, dirWith(t, map[string]string{"sessions.yaml": "folders: [\n"}))
 	broken.unlock(sealed(t, p))
-	_, err := broken.svc.ImportBackup("merge")
+	_, err := broken.svc.ImportBackup("merge", false)
 	wantCode(t, err, app.CodeConfig)
 }
 
@@ -874,7 +880,7 @@ func TestImportMergeJumpCycle(t *testing.T) {
 	}))
 	merge := func() (r app.ImportResult, err error) {
 		d.unlock(data)
-		within(t, 10*time.Second, "a merge of a jump cycle", func() { r, err = d.svc.ImportBackup("merge") })
+		within(t, 10*time.Second, "a merge of a jump cycle", func() { r, err = d.svc.ImportBackup("merge", false) })
 		return r, err
 	}
 	r := must(merge())(t)
@@ -1046,7 +1052,7 @@ func TestImportRollback(t *testing.T) {
 			write(t, d.path("settings.yaml", "block"), "")
 			before := snapshot(t, d.dir)
 			d.unlock(sealed(t, p))
-			_, err := d.svc.ImportBackup("replace")
+			_, err := d.svc.ImportBackup("replace", false)
 			wantCode(t, err, app.CodeIO)
 			if after := snapshot(t, d.dir); !maps.Equal(before, after) {
 				t.Errorf("files before %v, after %v", slices.Sorted(maps.Keys(before)), slices.Sorted(maps.Keys(after)))
@@ -1096,7 +1102,7 @@ func TestBackupWithAnInvalidFont(t *testing.T) {
 		if code := app.CodeOf(err); code != app.CodeBackup && code != app.CodeInvalid {
 			t.Errorf("%q: UnlockBackup = %v, want the file refused", name, err)
 		}
-		if _, err := d.svc.ImportBackup("replace"); err == nil {
+		if _, err := d.svc.ImportBackup("replace", false); err == nil {
 			t.Errorf("%q: the file was imported", name)
 		}
 		check(t, d.svc.CloseBackup())
@@ -1159,7 +1165,7 @@ func TestBackupGoldenV1(t *testing.T) {
 		!slices.Equal(got.Keys, []string{"golden"}) || len(got.MissingKeys) != 0 || got.ExternalKeys != 1 {
 		t.Errorf("preview = %+v", got)
 	}
-	must(d.svc.ImportBackup("replace"))(t)
+	must(d.svc.ImportBackup("replace", false))(t)
 	if s, ok := d.config().Find("lab/web"); !ok || s.Host != "web.golden.example" || s.Identity != d.path("keys", "golden") {
 		t.Errorf("lab/web = %+v", s)
 	}

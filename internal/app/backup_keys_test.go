@@ -45,6 +45,8 @@ func (s backupSource) book() []payloadEntry {
 	}
 }
 
+// Names travel with or without the private keys. With them, a file outside the
+// app is named like a key of the store; without, its path stays.
 func TestExportCarriesKeyNames(t *testing.T) {
 	t.Parallel()
 	for name, withKeys := range map[string]bool{"with keys": true, "without keys": false} {
@@ -57,17 +59,23 @@ func TestExportCarriesKeyNames(t *testing.T) {
 			got := slices.Clone(inside.KeyBook)
 			byPath := func(a, b payloadEntry) int { return strings.Compare(a.Path, b.Path) }
 			want := src.book()
+			// the two used in place, the identity and the session's own, each once
+			keys, external := 0, 4
+			if withKeys {
+				keys, external = 5, 0
+				want = []payloadEntry{
+					{Path: "@keys/work", Name: "прод"},
+					{Path: "@keys/id_used", Name: "stage", Linked: true},
+					{Path: "@keys/id_spare", Name: "spare", Linked: true},
+					{Path: "@keys/id_identity", Name: "mine"},
+				}
+			}
 			slices.SortFunc(got, byPath)
 			slices.SortFunc(want, byPath)
 			if !slices.Equal(got, want) {
 				t.Errorf("keyBook = %+v, want %+v", got, want)
 			}
-			// the two used in place, the identity and the session's own, each once
-			keys := 0
-			if withKeys {
-				keys = 1
-			}
-			if res.ExternalKeys != 4 || res.Keys != keys || len(inside.Keys) != keys {
+			if res.ExternalKeys != external || res.Keys != keys || len(inside.Keys) != keys {
 				t.Errorf("result %+v, %d keys in the file", res, len(inside.Keys))
 			}
 			if !maps.Equal(before, snapshot(t, src.d.dir)) || fileState(t, src.used)+fileState(t, src.spare) != user {
@@ -96,17 +104,16 @@ func TestRestoreKeyNames(t *testing.T) {
 
 			fresh := newDevice(t, freshDir(t))
 			p := fresh.unlock(data)
-			if !slices.Equal(p.Keys, []string{"прод"}) || len(p.MissingKeys) != 0 || p.ExternalKeys != 4 {
+			slices.Sort(p.Keys)
+			if !slices.Equal(p.Keys, []string{"id_other", "mine", "spare", "stage", "прод"}) || len(p.MissingKeys) != 0 ||
+				p.ExternalKeys != 0 {
 				t.Errorf("preview = %+v", p)
 			}
-			must(fresh.svc.ImportBackup(mode))(t)
-			if k := fresh.keyOf(fresh.path("keys", "work")); k.Name != "прод" || !k.Managed {
-				t.Errorf("stored key = %+v", k)
-			}
-			// entries with paths arrive on the same platform
-			for path, name := range map[string]string{src.used: "stage", src.spare: "spare"} {
-				if k := fresh.keyOf(path); k.Name != name || !k.Linked || k.Missing {
-					t.Errorf("linked key = %+v", k)
+			must(fresh.svc.ImportBackup(mode, false))(t)
+			for file, name := range map[string]string{"work": "прод", "id_used": "stage", "id_spare": "spare",
+				"id_identity": "mine", "id_other": "id_other"} {
+				if k := fresh.keyOf(fresh.path("keys", file)); k.Name != name || !k.Managed || k.Linked {
+					t.Errorf("stored key = %+v, want the name %q", k, name)
 				}
 			}
 
@@ -132,9 +139,15 @@ func TestRestoreWithoutTheKeys(t *testing.T) {
 	if p := fresh.unlock(data); len(p.Keys) != 0 || !slices.Equal(p.MissingKeys, []string{"прод"}) {
 		t.Errorf("preview = %+v", p)
 	}
-	r := must(fresh.svc.ImportBackup("merge"))(t)
+	r := must(fresh.svc.ImportBackup("merge", false))(t)
 	if !slices.Equal(r.MissingKeys, []string{"прод"}) {
 		t.Errorf("result = %+v", r)
+	}
+	// entries with paths arrive on the same platform
+	for path, name := range map[string]string{src.used: "stage", src.spare: "spare"} {
+		if k := fresh.keyOf(path); k.Name != name || !k.Linked || k.Missing {
+			t.Errorf("linked key = %+v", k)
+		}
 	}
 	// no name waits for a stored key that is not here
 	if k := must(fresh.svc.GenerateKey("work", ""))(t); k.Name != "work" {

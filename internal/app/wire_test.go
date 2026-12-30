@@ -44,7 +44,7 @@ func TestJSONFieldNames(t *testing.T) {
 		"AppTheme":      {app.AppTheme{}, "id name base tokens"},
 		"TermScheme":    {app.TermScheme{}, "id name category colors"},
 		"SettingsState": {app.SettingsState{}, "settings language"},
-		"Boot":          {app.Boot{}, "platform version developer projectUrl settings language tree sessions localShell canPickFile canUpdate importOffer warnings defaults"},
+		"Boot":          {app.Boot{}, "platform version developer projectUrl settings language tree sessions localShell canPickFile canPickFolder canUpdate importOffer warnings defaults"},
 		"Defaults":      {app.Defaults{}, "user port jump identity color"},
 		"SessionNode":   {app.SessionNode{}, "id name path host defaults command forwards note target color jumpUsers"},
 		"FolderNode":    {app.FolderNode{}, "name path defaults color collapsed jumpUsers folders sessions"},
@@ -63,7 +63,8 @@ func TestJSONFieldNames(t *testing.T) {
 		"SchemeFile":    {app.SchemeFile{}, "name text"},
 		"SavedFile":     {app.SavedFile{}, "name saved fetch"},
 		"UpdateInfo":    {app.UpdateInfo{}, "available version inPlace package"},
-		"ImportResult":  {app.ImportResult{}, "sessions renamed knownHosts hostConflicts keys missingKeys jumpFromDevice"},
+		"ImportResult":  {app.ImportResult{}, "sessions renamed knownHosts hostConflicts keys missingKeys jumpFromDevice keysFolder"},
+		"BackupFolder":  {app.BackupFolder{}, "path"},
 
 		"FileSearchResult": {app.FileSearchResult{}, "hits truncated timedOut partial"},
 		"FileHit":          {app.FileHit{}, "path line text"},
@@ -96,7 +97,7 @@ func TestExportedMethodSet(t *testing.T) {
 		Connect OpenLocal Sessions Attach Detach DetachAll Ack Write Resize Answer CancelPrompt Reconnect Disconnect CloseSession
 		Forwards AddForward ToggleForward RemoveForward
 		Keys GenerateKey ImportKey PickKeyFile AddKeyFile CancelKeyFile RenameKey DeleteKey SetKeyDefault InstallKey UseKey KnownHosts ForgetHost SetStatusBar SetSidebar SetFontSize
-		ExportBackup OpenBackup UnlockBackup ImportBackup CloseBackup Fonts ClearOutput SaveLog
+		ExportBackup OpenBackup UnlockBackup PickBackupFolder ImportBackup CloseBackup Fonts ClearOutput SaveLog
 		FindFiles CancelFindFiles ListFolders
 		TmuxHistory
 		OpenEditor

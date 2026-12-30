@@ -84,16 +84,18 @@ async function startApp(home, extra) {
 
 // One sshdeck process in its own temporary directory. pickDir is what the
 // file picker reads (the first file by name), saveDir is where a save dialog
-// writes; with save 'offer' there is no dialog, as on Android.
-async function makeApp(seed, save, testInfo, fonts = '', update = '', settings = '', find = '', pick = '') {
+// writes; with save 'offer' there is no dialog, as on Android. folderDir is what
+// the folder dialog answers; without unpack it is canceled.
+async function makeApp(seed, save, testInfo, fonts = '', update = '', settings = '', find = '', pick = '', unpack = true) {
   const tmp = await mkdtemp(path.join(os.tmpdir(), 'sshdeck-ui-'));
   const home = path.join(tmp, 'home');
   const data = path.join(home, '.config', 'sshdeck-app');
   const pickDir = path.join(tmp, 'pick');
   const saveDir = path.join(tmp, 'save');
+  const folderDir = path.join(tmp, 'unpack');
   // where the server build writes the address it would open in a browser
   const opened = path.join(tmp, 'opened.log');
-  for (const dir of [data, pickDir, saveDir]) await mkdir(dir, { recursive: true, mode: 0o700 });
+  for (const dir of [data, pickDir, saveDir, folderDir]) await mkdir(dir, { recursive: true, mode: 0o700 });
   const source = path.join(home, '.config', 'sshdeck', 'sessions.yaml');
   const sourceText = 'sessions:\n  - name: from-tui\n    host: tui.example\n';
   if (seed === 'lab') await writeFile(path.join(data, 'sessions.yaml'), await seedYaml(), { mode: 0o600 });
@@ -124,6 +126,7 @@ async function makeApp(seed, save, testInfo, fonts = '', update = '', settings =
     ...(update ? { SSHDECK_APP_UPDATE: update } : {}),
     ...(find ? { PATH: `${bin}:${process.env.PATH}` } : {}),
     ...(pick ? { SSHDECK_APP_PICK: pick } : {}),
+    ...(unpack ? { SSHDECK_APP_FOLDER_DIR: folderDir } : {}),
   };
   let app = await startApp(home, env);
   const quit = async () => {
@@ -149,7 +152,7 @@ async function makeApp(seed, save, testInfo, fonts = '', update = '', settings =
     }
     await rm(tmp, { recursive: true, force: true });
   };
-  return { url: app.url, home, data, bin, pickDir, saveDir, opened, restart, stop };
+  return { url: app.url, home, data, bin, pickDir, saveDir, folderDir, opened, restart, stop };
 }
 
 export const test = base.extend({
@@ -174,8 +177,10 @@ export const test = base.extend({
   // pick: 'temp' makes the file picker hand out temporary copies, as on
   // Android; '' is a desktop dialog, whose files are the user's own.
   pick: ['', { option: true }],
-  app: async ({ seed, save, fonts, update, settings, find, pick }, use, testInfo) => {
-    const app = await makeApp(seed, save, testInfo, fonts, update, settings, find, pick);
+  // unpack: false makes the folder dialog answer as when it is canceled.
+  unpack: [true, { option: true }],
+  app: async ({ seed, save, fonts, update, settings, find, pick, unpack }, use, testInfo) => {
+    const app = await makeApp(seed, save, testInfo, fonts, update, settings, find, pick, unpack);
     await use(app);
     await app.stop();
   },

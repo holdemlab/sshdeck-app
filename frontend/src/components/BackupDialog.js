@@ -90,6 +90,27 @@ function Export({ c }) {
     <//>`;
 }
 
+// KeysPlace asks where the keys of the file go; the folder comes from the
+// system dialog only.
+function KeysPlace({ intoFolder, setIntoFolder, folder, picking, onPick }) {
+  const radio = (value, testid, label, hint) => html`
+    <label class="check">
+      <input type="radio" name="backup-keys-place" data-testid=${testid} checked=${intoFolder === value}
+        onChange=${() => setIntoFolder(value)} />
+      <span>${label}<span class="hint">${hint}</span></span>
+    </label>`;
+  return html`
+    <div class="keys-place" role="group" aria-labelledby="backup-keys-where">
+      <h3 id="backup-keys-where">${t('backup.keysWhere')}</h3>
+      ${radio(false, 'backup-keys-app', t('backup.keysInApp'), t('backup.keysInAppHint'))}
+      ${radio(true, 'backup-keys-folder', t('backup.keysInFolder'), t('backup.keysInFolderHint'))}
+      ${intoFolder && html`<div class="keys-folder">
+        <${Button} busy=${picking} data-testid="backup-folder-pick" onClick=${onPick}>${t('backup.chooseFolder')}<//>
+        ${folder && html`<p data-testid="backup-folder" role="status">${t('backup.folder', folder)}</p>`}
+      </div>`}
+    </div>`;
+}
+
 function Preview({ preview, mode, setMode, lang }) {
   const made = new Date(preview.created);
   const radio = (value, label, hint) => html`
@@ -118,6 +139,9 @@ function Import({ c }) {
   const [preview, setPreview] = useState(null);
   const [mode, setMode] = useState('merge');
   const [result, setResult] = useState(null);
+  const [intoFolder, setIntoFolder] = useState(false);
+  const [folder, setFolder] = useState('');
+  const [picking, setPicking] = useState(false);
   const [wrong, setWrong] = useState('');
   const [failure, setFailure] = useState('');
   const [busy, setBusy] = useState(false);
@@ -164,8 +188,27 @@ function Import({ c }) {
     }
   };
 
+  const askPlace = stage === 'preview' && preview.keys.length > 0 && c.store.getState().boot?.canPickFolder;
+  const unpack = askPlace && intoFolder;
+
+  const pickFolder = async () => {
+    setFailure('');
+    setPicking(true);
+    try {
+      setFolder((await c.api.pickBackupFolder()).path);
+    } catch (err) {
+      if (err.code === 'E_INVALID') setFailure(t('backup.folderInvalid'));
+      else if (err.code !== 'E_CANCELED') setFailure(c.describe(err));
+    }
+    setPicking(false);
+  };
+
   const apply = async () => {
     setFailure('');
+    if (unpack && !folder) {
+      setFailure(t('backup.folderRequired'));
+      return;
+    }
     if (mode === 'replace') {
       const yes = await c.confirm({
         title: t('backup.importTitle'), text: t('backup.replaceConfirm'), ok: t('backup.import'), danger: true,
@@ -174,7 +217,7 @@ function Import({ c }) {
     }
     setBusy(true);
     try {
-      setResult(await c.api.importBackup(mode));
+      setResult(await c.api.importBackup(mode, unpack));
       setStage('done');
       c.boot(); // the tree, the settings and the look are new
     } catch (err) {
@@ -185,7 +228,7 @@ function Import({ c }) {
   };
 
   const submit = () => {
-    if (busy) return;
+    if (busy || picking) return;
     if (stage === 'locked') unlock();
     else if (stage === 'preview') apply();
     else if (stage === 'done') c.closeDialog();
@@ -204,11 +247,14 @@ function Import({ c }) {
       ${stage === 'locked' && html`<${Secret} id="backup-pass" label=${t('backup.pass')} value=${pass} onInput=${setPass}
         error=${wrong} autocomplete="current-password" />`}
       ${stage === 'preview' && html`<${Preview} preview=${preview} mode=${mode} setMode=${setMode} lang=${c.ui.getState().lang} />`}
+      ${askPlace && html`<${KeysPlace} intoFolder=${intoFolder} setIntoFolder=${(v) => { setIntoFolder(v); setFailure(''); }}
+        folder=${folder} picking=${picking} onPick=${pickFolder} />`}
       ${stage === 'done' && html`<div class="preview" data-testid="backup-result">
         <p>${t('backup.done', result.sessions, result.renamed, result.knownHosts, result.keys)}</p>
         ${result.hostConflicts > 0 && html`<p class="warn">${t('backup.conflicts', result.hostConflicts)}</p>`}
         ${result.jumpFromDevice.length > 0 && html`<p class="warn">${t('backup.jumpFromDevice', result.jumpFromDevice.join(', '))}</p>`}
         ${result.missingKeys.length > 0 && html`<p class="warn">${t('backup.missing', result.missingKeys.join(', '))}</p>`}
+        ${result.keysFolder && html`<p data-testid="backup-keys-folder-result">${t('backup.keysTo', result.keysFolder)}</p>`}
       </div>`}
     <//>`;
 }

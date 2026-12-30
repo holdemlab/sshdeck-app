@@ -5,6 +5,7 @@ package app_test
 import (
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"syscall"
 	"testing"
@@ -60,9 +61,9 @@ func TestKeyBookThatCannotBeRead(t *testing.T) {
 		"GenerateKey":         func(s stand) error { return second(s.d.svc.GenerateKey("new", "")) },
 		"ImportKey":           func(s stand) error { return second(s.d.svc.ImportKey("new", privateKey(s.d.t))) },
 		"ExportBackup":        func(s stand) error { return second(s.d.svc.ExportBackup(passphrase, true)) },
-		"ImportBackup merge":  func(s stand) error { return second(s.d.svc.ImportBackup("merge")) },
+		"ImportBackup merge":  func(s stand) error { return second(s.d.svc.ImportBackup("merge", false)) },
 		"ImportBackup replace": func(s stand) error {
-			return second(s.d.svc.ImportBackup("replace"))
+			return second(s.d.svc.ImportBackup("replace", false))
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -114,5 +115,30 @@ func TestKeysWithAKeyBookThatCannotBeRead(t *testing.T) {
 	f := newFixtureIn(t, dir)
 	if got := names(must(f.svc.Keys())(t)); !slices.Equal(got, []string{"work", "id_identity"}) {
 		t.Errorf("Keys = %v", got)
+	}
+}
+
+// An export does not open a pipe, as a key or as its public half.
+func TestExportSkipsPipes(t *testing.T) {
+	t.Parallel()
+	pipe, key := filepath.Join(t.TempDir(), "pipe"), keyFile(t, "id")
+	for _, path := range []string{pipe, key + ".pub"} {
+		check(t, syscall.Mkfifo(path, 0o600))
+		t.Cleanup(func() {
+			if w, err := os.OpenFile(path, os.O_WRONLY|syscall.O_NONBLOCK, 0); err == nil {
+				w.Close()
+			}
+		})
+	}
+	d := newDevice(t, dirWith(t, map[string]string{"sessions.yaml": sessionsWith(pipe, key)}))
+	var res app.ExportResult
+	var err error
+	within(t, waitFor, "ExportBackup", func() { res, err = d.svc.ExportBackup(passphrase, true) })
+	check(t, err)
+	if res.Keys != 1 || res.ExternalKeys != 1 {
+		t.Errorf("result = %+v", res)
+	}
+	if got := unseal(t, d.saved).Keys; len(got) != 1 || got[0].Public != "" {
+		t.Errorf("keys = %+v", got)
 	}
 }

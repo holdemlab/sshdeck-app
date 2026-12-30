@@ -3,8 +3,8 @@
 package main
 
 // Server mode exists for the browser tests only and has no system dialogs:
-// the environment names the directory to pick from and the one to save into,
-// and drives a fake updater.
+// the environment names the directory to pick from, the one to save into and
+// the folder a folder dialog answers, and drives a fake updater.
 
 import (
 	"context"
@@ -42,6 +42,11 @@ func pickFile(*application.App) (string, func(), error) {
 		}
 	}
 	return "", nil, nil
+}
+
+// pickFolder answers $SSHDECK_APP_FOLDER_DIR; unset is a canceled dialog.
+func pickFolder(*atomic.Pointer[application.App]) func() (string, error) {
+	return func() (string, error) { return os.Getenv("SSHDECK_APP_FOLDER_DIR"), nil }
 }
 
 // fonts are the names of $SSHDECK_APP_FONTS, so that the tests do not depend

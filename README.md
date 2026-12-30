@@ -115,11 +115,19 @@ import its sessions into an empty tree.
 ## Backup
 
 Settings, Backup exports the settings, the session tree and the known hosts into one `.sshdeck` file, encrypted
-with a passphrase of at least 12 characters (Argon2id, XChaCha20-Poly1305). The private keys of the app's key
-store go in only when you tick the box; remembered passwords never do. The names of keys travel with the backup.
-Key files outside the app, those used where they lie included, are not read.
+with a passphrase of at least 12 characters (Argon2id, XChaCha20-Poly1305). Private keys go in only when you
+tick the box: the keys of the app's key store and the key files from your folders that sessions, settings or the
+key list use. A file that cannot be read as a private key is left out and reported. Remembered passwords never go
+in. The names of keys travel with the backup.
+
 Import either adds to what is there or replaces the settings and sessions; keys and known hosts are only ever
-added. A forgotten passphrase cannot be recovered.
+added. When the backup holds keys, on a computer you choose whether they stay in the app's folder or are unpacked
+into a folder of your own; on Android they stay in the app. Every reference to a key is rebuilt to where it
+landed, and existing files are never overwritten. A key that this device already has, in the app or in a file that
+it uses, is not written into the app again: the references point to that file. Into a folder of your own only the
+key itself and a plain public key line are written, without any other text of the files, and a name that ssh reads
+by itself (such as `config` or `authorized_keys`) gets a number. A backup opened by version 0.4.0 puts all keys
+into the app's folder and drops the names. A forgotten passphrase cannot be recovered.
 
 ## Fonts
 
